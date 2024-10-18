@@ -1,0 +1,1086 @@
+import { ethers } from "ethers";
+import { createLogger } from "../utils/logger";
+import { DBHelper } from "../utils/dbhelper";
+import { btcConfig, exoChainConfig } from "../config/config";
+import { SignatureExoSrv } from "./signature.exo";
+import { execBtcPrincipalTransaction, execBtcRewardTransaction } from "../cubist/transaction";
+import { CLIENT_BTC_CHAINID, CrossChainTx, EXOCORE_CHAINID, InterchainMsg, Status } from "../types/crossChainTxTypes";
+import exocoreBtcGatewayABI from "../abi/exocorebtcgateway.json";
+
+/**
+ * CrossChainTxSrv
+ *
+ * This service handles cross-chain transactions between Bitcoin and Exocore.
+ * It processes both deposit (BTC to EXO) and withdrawal (EXO to BTC) transactions.
+ * The service runs in a loop, periodically checking for and processing pending transactions.
+ * It includes error handling and timeout mechanisms to ensure robust operation.
+ */
+export class CrossChainTxSrv {
+  private logger: ReturnType<typeof createLogger>;
+  private readonly exoProvider: ethers.JsonRpcProvider;
+  private exoContract: ethers.Contract;
+  private signatureExoSrv: SignatureExoSrv;
+  private timer: NodeJS.Timeout | null = null;
+  private isMonitoringActive = true;
+  private readonly BTC_TOKEN = "0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599";
+  private readonly isDebug = true;
+
+  /**
+   * Creates an instance of CrossChainTxSrv.
+   * @param {number} timeoutSecond - Timeout in seconds for the processing
+   * @param {number} errInterval - Interval in milliseconds to wait after an error occurs
+   * @param {number} okInterval - Interval in milliseconds between successful processing cycles
+   */
+  constructor(
+    private readonly timeoutSecond: number,
+    private errInterval: number,
+    private okInterval: number,
+  ) {
+    // Initialize logger
+    this.logger = createLogger({
+      serviceName: "CrossChainTxSrv",
+      logDir: "logs/cross-chain",
+      level: "info",
+    });
+
+    // Initialize Exocore provider and contract
+    this.exoProvider = new ethers.JsonRpcProvider(exoChainConfig.EXOCORE_RPC);
+    this.exoContract = new ethers.Contract(exoChainConfig.CONTRACT_ADDRESS, exocoreBtcGatewayABI, this.exoProvider);
+    this.signatureExoSrv = new SignatureExoSrv(exoChainConfig.EXOCORE_RPC, true);
+
+    this.setupSignalHandlers();
+    this.init();
+  }
+
+  /**
+   * Initializes the CrossChainTxSrv.
+   * @private
+   */
+  private init(): void {
+    this.logger.info("Initializing CrossChainTxSrv");
+  }
+
+  /**
+   * Starts the CrossChainTxSrv.
+   * @public
+   */
+  public start(): void {
+    this.logger.info("Starting CrossChainTxSrv");
+    this.runProcessing()
+      .then(() => {
+        this.logger.info("CrossChainTxSrv started successfully");
+      })
+      .catch((error) => {
+        this.logger.error("Error starting CrossChainTxSrv:", { error });
+      });
+  }
+
+  /**
+   * Runs the main processing loop for transactions.
+   * @private
+   */
+  private async runProcessing(): Promise<void> {
+    if (!this.isMonitoringActive) return;
+    try {
+      // Process pending transactions in parallel
+      const results = await Promise.allSettled([
+        //TODO: comment for test.
+        this.processWithTimeout(this.processDepositPendingTransactions.bind(this), "deposit"),
+        this.processWithTimeout(this.processWithdrawPendingTransactions.bind(this), "withdraw"),
+        this.processWithTimeout(this.processSuccessfulWithdraws.bind(this), "withdraw"),
+      ]);
+
+      // Log any errors that occurred
+      results.forEach((result, index) => {
+        if (result.status === "rejected") {
+          const processName = index === 0 ? "deposit" : "withdraw";
+          this.logger.error(`Error in ${processName} processing:`, { error: result.reason });
+        }
+      });
+
+      // Schedule the next run with the normal interval
+      setTimeout(this.runProcessing.bind(this), this.okInterval);
+    } catch (ex) {
+      this.logger.error("Unexpected error during processing:", { error: ex });
+      // Schedule the next run with an error interval
+      setTimeout(this.runProcessing.bind(this), this.errInterval);
+    }
+  }
+
+  /**
+   * Processes a function with a timeout.
+   * @private
+   * @param {Function} processFn - The function to process
+   * @param {string} processName - The name of the process for logging
+   */
+  private async processWithTimeout(processFn: () => Promise<void>, processName: string): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        reject(new Error(`${processName} process timeout`));
+      }, this.timeoutSecond * 1000);
+
+      processFn()
+        .then(() => {
+          clearTimeout(timer);
+          resolve();
+        })
+        .catch((error) => {
+          clearTimeout(timer);
+          reject(error);
+        });
+    });
+  }
+
+  /**
+   * Processes all pending deposit transactions.
+   * @private
+   */
+  private async processDepositPendingTransactions(): Promise<void> {
+    const pendingTxs = await this.getDepositPendingTransactions();
+    pendingTxs.sort((a, b) => a.txTime.getTime() - b.txTime.getTime());
+    for (const tx of pendingTxs) {
+      await this.processDepositTransaction(tx);
+    }
+  }
+
+  /**
+   * Processes all pending withdraw transactions.
+   * @private
+   */
+  private async processWithdrawPendingTransactions(): Promise<void> {
+    const pendingTxs = await this.getWithdrawPendingTransactions();
+    pendingTxs.sort((a, b) => a.txTime.getTime() - b.txTime.getTime());
+    for (const tx of pendingTxs) {
+      await this.processWithdrawTransaction(tx);
+    }
+  }
+
+  /**
+   * Retrieves all pending deposit transactions to the vault address from the database.
+   * @private
+   * @returns {Promise<CrossChainTx[]>} Array of pending deposit transactions to the vault
+   */
+  private async getDepositPendingTransactions(): Promise<CrossChainTx[]> {
+    try {
+      // SQL query to select pending transactions sent to the vault address
+      const sql = `
+      SELECT * 
+      FROM t_deposit_btc_txs 
+      WHERE status = ? 
+      AND vault_address = ?
+    `;
+
+      const params = [Status.Pending, btcConfig.VAULT_ADDRESS];
+      const rows = await DBHelper.queryMysql(sql, params);
+      return this.mapDbRowsToDepositTx(rows);
+    } catch (error) {
+      this.logger.error("Error getDepositPendingTransactions to vault:", { error });
+      return [];
+    }
+  }
+
+  /**
+   * Retrieves all pending withdraw transactions from the vault address in the database.
+   * @private
+   * @returns {Promise<CrossChainTx[]>} Array of pending withdraw transactions from the vault
+   */
+  private async getWithdrawPendingTransactions(): Promise<CrossChainTx[]> {
+    try {
+      // SQL query to select pending transactions sent from the vault address
+      const sql = `
+      SELECT * 
+      FROM t_withdraw_exo_txs 
+      WHERE status = ? 
+      AND from_address = ?
+    `;
+
+      const params = [Status.Pending, btcConfig.VAULT_ADDRESS];
+      const rows = await DBHelper.queryMysql(sql, params);
+      return this.mapDbRowsToWithdrawTx(rows);
+    } catch (error) {
+      this.logger.error("Error getWithdrawPendingTransactions from vault:", { error });
+      return [];
+    }
+  }
+
+  /**
+   * Maps database rows to Deposit objects.
+   * @private
+   * @param {any[]} rows - Database query results
+   * @returns {CrossChainTx[]} Array of CrossChainTx objects
+   */
+  private mapDbRowsToDepositTx(rows: any[]): CrossChainTx[] {
+    return rows.map((row) => ({
+      txTag: row.tx_tag, // Map tx_tag to txTag
+      txId: row.tx_id, // Map tx_id to txId
+      vout: row.vout, // Directly assign vout
+      fromChain: row.from_chain, // Map from_chain to fromChain
+      toChain: row.to_chain, // Map to_chain to toChain
+      fromAddress: row.from_address, // Map from_address to fromAddress
+      toAddress: row.to_address, // Map to_address to toAddress
+      amount: row.amount, // Directly assign amount
+      fee: row.fee, // Directly assign fee
+      txTime: new Date(row.tx_time), // Ensure tx_time is converted to Date object
+      status: row.status, // Directly assign status
+    }));
+  }
+
+  /**
+   * Maps database rows to CrossChainTx objects.
+   * @private
+   * @param {any[]} rows - Database query results
+   * @returns {CrossChainTx[]} Array of CrossChainTx objects
+   */
+  private mapDbRowsToWithdrawTx(rows: any[]): CrossChainTx[] {
+    return rows.map((row) => ({
+      txTag: row.tx_tag, // Map tx_tag to txTag
+      txId: row.tx_id, // Map tx_id to txId
+      fromChain: row.from_chain, // Map from_chain to fromChain
+      toChain: row.to_chain, // Map to_chain to toChain
+      fromAddress: row.from_address, // Map from_address to fromAddress
+      toAddress: row.to_address, // Map to_address to toAddress
+      amount: row.amount, // Directly assign amount
+      fee: row.fee, // Directly assign fee
+      txTime: new Date(row.tx_time), // Ensure tx_time is converted to Date object
+      status: row.status, // Directly assign status
+      type: row.type,
+    }));
+  }
+
+  /**
+   * Converts a CrossChainTx object to an InterchainMsg object.
+   * @private
+   * @param {CrossChainTx} tx - The cross-chain transaction
+   * @returns {Promise<InterchainMsg>} The interchain message
+   */
+  private async convertToInterchainMsg(tx: CrossChainTx): Promise<InterchainMsg> {
+    const nonce = this.isDebug ? 1 : await this.getNonce(tx.fromAddress);
+    return {
+      srcChainID: tx.fromChain === "BTC" ? CLIENT_BTC_CHAINID : EXOCORE_CHAINID,
+      dstChainID: tx.toChain === "BTC" ? CLIENT_BTC_CHAINID : EXOCORE_CHAINID,
+      srcAddress: ethers.toUtf8Bytes(tx.fromAddress),
+      dstAddress: ethers.toUtf8Bytes(tx.toAddress),
+      token: this.BTC_TOKEN,
+      amount: ethers.parseEther(tx.amount),
+      nonce: nonce,
+      txTag: ethers.toUtf8Bytes(tx.txTag),
+      payload: ethers.toUtf8Bytes("0x"),
+    };
+  }
+  /**
+   * Gets the nonce for a given address.
+   * @private
+   * @param {string} address - The address to get the nonce for
+   * @returns {Promise<number>} The nonce
+   */
+  private async getNonce(address: string): Promise<number> {
+    try {
+      const btcAddress = ethers.toUtf8Bytes(address);
+      const nonce = await this.exoContract.inboundBytesNonce(CLIENT_BTC_CHAINID, btcAddress);
+      return Number(nonce) + 1;
+    } catch (error) {
+      this.logger.error("Error getting nonce:", { address, error });
+      throw new Error("Failed to get nonce");
+    }
+  }
+
+  /**
+   * Processes a single deposit transaction.
+   * @private
+   * @param {CrossChainTx} tx - The deposit transaction to process
+   */
+  private async processDepositTransaction(tx: CrossChainTx): Promise<void> {
+    this.logger.info("Processing deposit transaction:", { txTag: tx.txTag });
+
+    try {
+      if (tx.fromChain === "BTC" && tx.toChain === "EXO") {
+        await this.processBtcToExo(tx);
+        await this.updateTransactionStatus(tx.txTag, Status.Processing, "deposit", "btc");
+        //await this.recordProcessingTime(tx.txTag);
+        this.logger.info("Deposit transaction is processing:", { txTag: tx.txTag });
+      } else {
+        this.logger.error(`Unsupported chain combination for deposit: ${tx.fromChain} to ${tx.toChain}`);
+        await this.updateTransactionStatus(tx.txTag, Status.Failed, "deposit", "btc");
+      }
+    } catch (error) {
+      this.logger.error("Error processing deposit transaction:", { txTag: tx.txTag, error });
+      await this.updateTransactionStatus(tx.txTag, Status.Failed, "deposit", "btc");
+    }
+  }
+
+  /**
+   * Processes a single withdraw transaction.
+   * @private
+   * @param {CrossChainTx} tx - The withdrawal transaction to process
+   */
+  private async processWithdrawTransaction(tx: CrossChainTx): Promise<void> {
+    this.logger.info("Processing withdraw transaction:", { txTag: tx.txTag });
+
+    try {
+      if (tx.fromChain === "EXO" && tx.toChain === "BTC") {
+        await this.processExoToBtc(tx);
+        await this.updateTransactionStatus(tx.txTag, Status.Processing, "withdraw", "exo");
+        this.logger.info("Withdraw transaction is processing:", { txTag: tx.txTag });
+      } else {
+        this.logger.error(`Unsupported chain combination for withdraw: ${tx.fromChain} to ${tx.toChain}`);
+      }
+    } catch (error) {
+      this.logger.error("Error processing withdraw transaction:", {
+        txTag: tx.txTag,
+        error: error instanceof Error ? { message: error.message, stack: error.stack } : { message: String(error) },
+      });
+
+      await this.updateTransactionStatus(tx.txTag, Status.Failed, "withdraw", "exo");
+    }
+  }
+
+  /**
+   * Processes a BTC to EXO transaction.
+   * @private
+   * @param {CrossChainTx} tx - The transaction to process
+   */
+  private async processBtcToExo(tx: CrossChainTx): Promise<void> {
+    this.logger.info("Processing BTC to EXO transaction:", { txTag: tx.txTag });
+
+    const btcTxVerified = await this.verifyBtcTransaction(tx);
+    if (!btcTxVerified) {
+      this.logger.warn("BTC transaction verification failed", { txTag: tx.txTag });
+      throw new Error("BTC transaction verification failed");
+    }
+
+    // prepare transaction data and send to exocore.
+    await this.sendExoTransaction(tx);
+  }
+
+  /**
+   * Processes an EXO to BTC transaction.
+   * @private
+   * @param {CrossChainTx} tx - The transaction to process
+   */
+  private async processExoToBtc(tx: CrossChainTx): Promise<void> {
+    this.logger.info("Processing EXO to BTC transaction:", { txTag: tx.txTag });
+    const exoTxVerified = await this.verifyExoTransaction(tx);
+    if (!exoTxVerified) {
+      throw new Error("EXO transaction verification failed");
+    }
+    await this.sendBtcTransaction(tx);
+  }
+
+  /**
+   * Verifies a BTC transaction.
+   * @private
+   * @param {CrossChainTx} tx - The transaction to verify
+   * @returns {Promise<boolean>} Whether the transaction is verified
+   */
+  private async verifyBtcTransaction(tx: CrossChainTx): Promise<boolean> {
+    this.logger.info("Verifying BTC transaction:", { txTag: tx.txTag });
+    // Implement actual BTC verification logic here
+    return true;
+  }
+
+  /**
+   * Verifies an EXO transaction.
+   * @private
+   * @param {CrossChainTx} tx - The transaction to verify
+   * @returns {Promise<boolean>} Whether the transaction is verified
+   */
+  private async verifyExoTransaction(tx: CrossChainTx): Promise<boolean> {
+    this.logger.info("Verifying EXO transaction:", { txTag: tx.txTag });
+    // Implement actual EXO verification logic here
+    return true;
+  }
+
+  /**
+   * Prepares the transaction data for a deposit transaction.
+   * @private
+   * @param {CrossChainTx} tx - The deposit transaction
+   * @returns {Promise<string>} The prepared transaction data
+   */
+  private async prepareDepositTransactionData(tx: CrossChainTx): Promise<string> {
+    try {
+      const interChainMsg = await this.convertToInterchainMsg(tx);
+      const signature = await this.signatureExoSrv.signMessageABI(interChainMsg);
+      return this.exoContract.interface.encodeFunctionData("depositTo", [interChainMsg, signature]);
+    } catch (error) {
+      this.logger.error("Error preparing deposit transaction data:", {
+        message: error instanceof Error ? error.message : String(error),
+        stack: error instanceof Error ? error.stack : undefined,
+      });
+
+      throw new Error("Failed to prepare deposit transaction data");
+    }
+  }
+
+  /**
+   * Sends an EXO transaction.
+   * @private
+   * @param {CrossChainTx} tx - The transaction to send
+   */
+  private async sendExoTransaction(tx: CrossChainTx): Promise<void> {
+    this.logger.info("Sending EXO transaction:", { txTag: tx.txTag });
+
+    try {
+      // 1. Prepare the transaction data
+      const data = await this.prepareDepositTransactionData(tx);
+      const fromAddress = this.signatureExoSrv.getLocalWallet()?.address;
+      const toAddress = this.exoContract.target;
+
+      // 2. Estimate gas
+      const gasEstimate = await this.exoProvider.estimateGas({
+        from: fromAddress,
+        to: toAddress,
+        data: data,
+      });
+
+      // 3. Get the current gas price
+      const currentGasPrice = (await this.exoProvider.getFeeData()).gasPrice;
+
+      // 4. Prepare the transaction object
+      const txObject = {
+        from: fromAddress,
+        to: toAddress,
+        data: data,
+        gasLimit: gasEstimate,
+        gasPrice: currentGasPrice,
+      };
+
+      // 5. Sign the transaction
+      const signedTx = await this.signatureExoSrv.signTransaction(txObject);
+      this.logger.info("sendExoTransaction: signTransaction successfully ", signedTx);
+
+      // 6. Send the transaction
+      // TODO: anvil doesn't support broadcastTransaction method now.
+      // refer to https://github.com/foundry-rs/foundry/issues/6951.
+
+      // const txResponse = await this.exoProvider.broadcastTransaction(signedTx);
+      const txResponse = await this.signatureExoSrv.sendTransaction(txObject); // for test.
+
+      // 7. update db status.
+      await this.updateTransactionStatus(tx.txTag, Status.Processing, "deposit", "btc");
+
+      // 8. Wait for the transaction to be mined
+      const receipt = await txResponse.wait();
+
+      // 9. Store exocore transaction in db
+      await this.storeExocoreTransaction(tx.txTag, receipt!, data);
+
+      this.logger.info("sendExoTransaction: sent successfully:", { txTag: tx.txTag, txHash: receipt?.hash });
+    } catch (error) {
+      this.logger.error("Error sending Deposit EXO transaction:", {
+        txTag: tx.txTag,
+        error: {
+          message: error instanceof Error ? error.message : String(error),
+          stack: error instanceof Error ? error.stack : undefined,
+        },
+      });
+
+      throw error;
+    }
+  }
+  /**
+   * Sends a Bitcoin transaction based on the provided CrossChainTx object.
+   * This method handles both principal and reward transactions.
+   *
+   * @param {CrossChainTx} tx - The cross-chain transaction object containing transaction details.
+   * @returns {Promise<void>} A promise that resolves when the transaction is sent and stored successfully.
+   * @throws {Error} If there's an error during the transaction process.
+   */
+  private async sendBtcTransaction(tx: CrossChainTx): Promise<void> {
+    this.logger.info("Sending BTC transaction:", { txTag: tx.txTag });
+    try {
+      const btcTxId = await this.executeBtcTransaction(tx);
+      await this.storeBtcTransaction(tx.txTag, btcTxId, "withdraw");
+      await this.updateTransactionStatus(tx.txTag, Status.Processing, "withdraw", "exo");
+      this.logger.info("BTC transaction sent successfully:", { txTag: tx.txTag, btcTxId });
+    } catch (error) {
+      this.logger.error(
+        `Error sending Withdraw BTC transaction: txTag: ${tx.txTag}, the error is ${error instanceof Error ? error.message : String(error)}`,
+      );
+      throw error;
+    }
+  }
+
+  /**
+   * Executes the appropriate Bitcoin transaction based on the fromAddress in the CrossChainTx object.
+   * This method determines whether to execute a principal or reward transaction.
+   *
+   * @param {CrossChainTx} tx - The cross-chain transaction object containing transaction details.
+   * @returns {Promise<string>} A promise that resolves with the transaction ID of the executed Bitcoin transaction.
+   * @throws {Error} If the fromAddress is unknown or if there's an error during the transaction execution.
+   */
+  private async executeBtcTransaction(tx: CrossChainTx): Promise<string> {
+    switch (tx.fromAddress) {
+      case btcConfig.VAULT_ADDRESS:
+        return execBtcPrincipalTransaction(tx);
+      case btcConfig.REWARD_VAULT_ADDRESS:
+        return execBtcRewardTransaction(tx);
+      default:
+        throw new Error(`Unknown fromAddress for sending BTC transaction: ${tx.fromAddress}`);
+    }
+  }
+
+  /**
+   * Stores an Exocore transaction in the database.
+   * @private
+   * @param {string} txTag - The transaction tag
+   * @param {ethers.TransactionReceipt} receipt - The transaction receipt
+   * @param {string} data - The transaction data
+   */
+  private async storeExocoreTransaction(
+    txTag: string,
+    receipt: ethers.TransactionReceipt,
+    data: string,
+  ): Promise<void> {
+    try {
+      const status = receipt.status === 1 ? Status.Success : receipt.status === 0 ? Status.Failed : Status.Processing;
+      const sql = ` INSERT INTO t_deposit_exo_txs (tx_id, tx_tag, block_number, status, tx_data)
+        VALUES (?, ?, ?, ?, ?) `;
+      const params = [receipt.hash, txTag, receipt.blockNumber, status, data];
+
+      const results = await DBHelper.queryMysql(sql, params);
+      this.logger.log("Exocore transaction stored successfully:", results);
+    } catch (error) {
+      this.logger.error("Error storing exocore transaction:", {
+        txTag,
+        error: {
+          message: error instanceof Error ? error.message : String(error),
+          stack: error instanceof Error ? error.stack : undefined,
+        },
+      });
+    }
+  }
+
+  /**
+   * Stores a BTC transaction in the database.
+   * @private
+   * @param {string} txTag - The transaction tag
+   * @param {string} btcTxId - The BTC transaction ID
+   * @param {"deposit" | "withdraw"} type - The type of transaction
+   */
+  private async storeBtcTransaction(txTag: string, btcTxId: string, type: "deposit" | "withdraw"): Promise<void> {
+    try {
+      const sql = `INSERT INTO t_${type}_btc_txs (tx_id, tx_tag, status) VALUES (?, ?, ?)`;
+      const params = [btcTxId, txTag, Status.Processing];
+
+      const results = await DBHelper.queryMysql(sql, params);
+
+      this.logger.info("BTC transaction stored:", {
+        txTag,
+        btcTxId,
+        type,
+        insertId: results.insertId,
+        affectedRows: results.affectedRows,
+        warningStatus: results.warningStatus,
+      });
+    } catch (error) {
+      this.logger.error("Error storing BTC transaction:", {
+        txTag,
+        btcTxId,
+        type,
+        error: {
+          message: error instanceof Error ? error.message : String(error),
+          stack: error instanceof Error ? error.stack : undefined,
+        },
+      });
+
+      throw error;
+    }
+  }
+
+  /**
+   * Retrieves the transaction IDs and tags of successful withdraw transactions.
+   *
+   * @private
+   * @returns {Promise<Array<{ tx_id: string, tx_tag: string }>>} An array of objects containing tx_id and tx_tag of successful transactions. Returns an empty array if an error occurs.
+   */
+  private async getSuccessfulWithdrawTransactions(): Promise<Array<{ tx_id: string; tx_tag: string }>> {
+    try {
+      const sql = "SELECT tx_id, tx_tag FROM t_withdraw_btc_txs WHERE status = 'success'";
+      const results = await DBHelper.queryMysql(sql);
+
+      this.logger.info(`Retrieved ${results.length} successful transactions`);
+      return results.map((result: { tx_id: string; tx_tag: string }) => ({
+        tx_id: result.tx_id,
+        tx_tag: result.tx_tag,
+      }));
+    } catch (error) {
+      this.logger.error("Error getting successful transactions:", {
+        message: error instanceof Error ? error.message : String(error),
+        stack: error instanceof Error ? error.stack : undefined,
+      });
+
+      return [];
+    }
+  }
+
+  /**
+   * Processes successful withdraw transactions by calling the smart contract's processPegOut function.
+   *
+   * @returns {Promise<void>}
+   */
+  public async processSuccessfulWithdraws(): Promise<void> {
+    try {
+      const transactions = await this.getSuccessfulWithdrawTransactions();
+
+      for (const tx of transactions) {
+        try {
+          const btcTxTag = tx.tx_tag;
+          const txId = tx.tx_id.replace(/^0x/, '');
+          const requestId = ethers.zeroPadBytes(ethers.toUtf8Bytes(txId), 32);
+
+
+
+          // Prepare the transaction data
+          const data = this.exoContract.interface.encodeFunctionData("processPegOut", [btcTxTag,requestId, ]);
+
+          const fromAddress = this.signatureExoSrv.getLocalWallet()?.address;
+          const toAddress = this.exoContract.target;
+
+          // Estimate gas
+          const gasEstimate = await this.exoProvider.estimateGas({
+            from: fromAddress,
+            to: toAddress,
+            data: data,
+          });
+
+          // Get the current gas price
+          const currentGasPrice = (await this.exoProvider.getFeeData()).gasPrice;
+
+          // Prepare the transaction object
+          const txObject = {
+            from: fromAddress,
+            to: toAddress,
+            data: data,
+            gasLimit: gasEstimate,
+            gasPrice: currentGasPrice,
+          };
+
+          // Sign the transaction
+          const signedTx = await this.signatureExoSrv.signTransaction(txObject);
+          this.logger.info("processSuccessfulWithdraws: signTransaction successfully ", signedTx);
+
+          // Send the transaction
+          const txResponse = await this.signatureExoSrv.sendTransaction(txObject);
+
+          // Wait for the transaction to be mined
+          const receipt = await txResponse.wait();
+
+          // Update the transaction status in the database
+          await this.updateTransactionStatus(tx.tx_tag, Status.Success, "withdraw", "exo");
+
+          this.logger.info("processSuccessfulWithdraws: processed successfully:", {
+            txTag: tx.tx_tag,
+            txHash: receipt?.hash,
+          });
+        } catch (error) {
+          this.logger.error("Error processing successful withdraw:", {
+            txTag: tx.tx_tag,
+            error: {
+              message: error instanceof Error ? error.message : String(error),
+              stack: error instanceof Error ? error.stack : undefined,
+            },
+          });
+        }
+      }
+    } catch (error) {
+      this.logger.error("Error in processSuccessfulWithdraws:", {
+        message: error instanceof Error ? error.message : String(error),
+        stack: error instanceof Error ? error.stack : undefined,
+      });
+    }
+  }
+
+  /**
+   * Updates the status of a transaction in the database.
+   *
+   * @param {string} txTag - The unique identifier of the transaction.
+   * @param {Status} status - The new status to be set for the transaction.
+   * @param {"deposit" | "withdraw"} type - The type of the transaction (deposit or withdraw).
+   * @param {"btc" | "exo"} chain - The blockchain on which the transaction occurred (btc or exo).
+   * @returns {Promise<void>} A promise that resolves when the update is complete.
+   * @throws {Error} If there's an error during the database update.
+   */
+  private async updateTransactionStatus(
+    txTag: string,
+    status: Status,
+    type: "deposit" | "withdraw",
+    chain: "btc" | "exo",
+  ): Promise<void> {
+    const tableName = `t_${type}_${chain}_txs`;
+    try {
+      const sql = `UPDATE ${tableName} SET status = ? WHERE tx_tag = ?`;
+      const params = [status, txTag];
+
+      const results = await DBHelper.queryMysql(sql, params);
+
+      this.logger.info("Transaction status updated:", {
+        txTag,
+        status,
+        tableName,
+        affectedRows: results.affectedRows,
+        changedRows: results.changedRows,
+        info: results.info,
+      });
+    } catch (error) {
+      this.logger.error("Error updateTransactionStatus:", {
+        txTag,
+        status,
+        tableName,
+        error: {
+          message: error instanceof Error ? error.message : String(error),
+          stack: error instanceof Error ? error.stack : undefined,
+        },
+      });
+
+      throw error;
+    }
+  }
+
+  /**
+   * Gets the status of a transaction.
+   * @public
+   * @param {string} txTag - The transaction tag
+   * @param {"deposit" | "withdraw"} type - The type of transaction
+   * @param {"btc" | "exo"} chain - The blockchain for the transaction
+   * @returns {Promise<Status>} The status of the transaction
+   */
+  public async getTransactionStatus(
+    txTag: string,
+    type: "deposit" | "withdraw",
+    chain: "btc" | "exo",
+  ): Promise<Status> {
+    try {
+      const sql = `SELECT status FROM t_${type}_${chain}_txs WHERE tx_tag = ?`;
+      const params = [txTag];
+
+      const results = await DBHelper.queryMysql(sql, params);
+      if (results.length > 0) {
+        return results[0].status;
+      } else {
+        this.logger.warn("Transaction not found:", { txTag, type, chain });
+        return Promise.reject(new Error(`Transaction not found: txTag=${txTag}, type=${type}, chain=${chain}`));
+      }
+    } catch (error) {
+      this.logger.error("Error getting transaction status:", {
+        txTag,
+        type,
+        chain,
+        error: {
+          message: error instanceof Error ? error.message : String(error),
+          stack: error instanceof Error ? error.stack : undefined,
+        },
+      });
+
+      throw error;
+    }
+  }
+
+  /**
+   * Gets the details of a transaction.
+   * @public
+   * @param {string} txTag - The transaction tag
+   * @param {"deposit" | "withdraw"} type - The type of transaction
+   * @param {"btc" | "exo"} chain - The blockchain for the transaction
+   * @returns {Promise<CrossChainTx | null>} The transaction details or null if not found
+   */
+  public async getTransactionDetails(
+    txTag: string,
+    type: "deposit" | "withdraw",
+    chain: "btc" | "exo",
+  ): Promise<CrossChainTx | null> {
+    try {
+      const sql = `SELECT * FROM t_${type}_${chain}_txs WHERE tx_tag = ?`;
+      const params = [txTag];
+
+      const results = await DBHelper.queryMysql(sql, params);
+      if (results.length > 0) {
+        return this.mapDbRowsToDepositTx(results)[0];
+      } else {
+        return null;
+      }
+    } catch (error) {
+      this.logger.error("Error getting transaction details:", {
+        txTag,
+        type,
+        chain,
+        error: {
+          message: error instanceof Error ? error.message : String(error),
+          stack: error instanceof Error ? error.stack : undefined,
+        },
+      });
+
+      throw error;
+    }
+  }
+
+  /**
+   * Gets recent transactions.
+   * @public
+   * @param {"deposit" | "withdraw"} type - The type of transactions to retrieve
+   * @param {"btc" | "exo"} chain - The blockchain for the transactions
+   * @param {number} limit - The maximum number of transactions to retrieve
+   * @returns {Promise<CrossChainTx[]>} An array of recent transactions
+   */
+  public async getRecentTransactions(
+    type: "deposit" | "withdraw",
+    chain: "btc" | "exo",
+    limit: number = 10,
+  ): Promise<CrossChainTx[]> {
+    try {
+      const sql = `SELECT * FROM t_${type}_${chain}_txs ORDER BY tx_time DESC LIMIT ?`;
+      const params = [limit];
+
+      const results = await DBHelper.queryMysql(sql, params);
+      return this.mapDbRowsToDepositTx(results);
+    } catch (error) {
+      this.logger.error("Error getting recent transactions:", {
+        type,
+        chain,
+        limit,
+        error: {
+          message: error instanceof Error ? error.message : String(error),
+          stack: error instanceof Error ? error.stack : undefined,
+        },
+      });
+      throw error;
+    }
+  }
+
+  /**
+   * Retries a failed transaction.
+   * @public
+   * @param {string} txTag - The transaction tag
+   * @param {"deposit" | "withdraw"} type - The type of transaction
+   * @param {"btc" | "exo"} chain - The blockchain for the transaction
+   */
+  public async retryFailedTransaction(
+    txTag: string,
+    type: "deposit" | "withdraw",
+    chain: "btc" | "exo",
+  ): Promise<void> {
+    try {
+      const tx = await this.getTransactionDetails(txTag, type, chain);
+      if (!tx) {
+        this.logger.warn("Transaction not found:", { txTag, type, chain });
+        return Promise.reject(new Error(`Transaction not found: txTag=${txTag}, type=${type}, chain=${chain}`));
+      }
+
+      if (tx.status !== Status.Failed) {
+        this.logger.error("Only failed transactions can be retried", { txTag, type, chain, status: tx.status });
+        return Promise.reject(
+          new Error(
+            `Only failed transactions can be retried: txTag=${txTag}, type=${type}, chain=${chain}, status=${tx.status}`,
+          ),
+        );
+      }
+
+      await this.updateTransactionStatus(txTag, Status.Pending, type, chain);
+      this.logger.info("Failed transaction set to retry:", { txTag, type, chain });
+
+      // Trigger immediate processing
+      if (type === "deposit") {
+        await this.processDepositTransaction(tx);
+      } else {
+        await this.processWithdrawTransaction(tx);
+      }
+    } catch (error) {
+      this.logger.error("Error retrying failed transaction:", {
+        txTag,
+        type,
+        chain,
+        error: {
+          message: error instanceof Error ? error.message : String(error),
+          stack: error instanceof Error ? error.stack : undefined,
+        },
+      });
+
+      throw error;
+    }
+  }
+
+  /**
+   * Cancels a pending or processing transaction.
+   * @public
+   * @param {string} txTag - The transaction tag
+   * @param {"deposit" | "withdraw"} type - The type of transaction
+   * @param {"btc" | "exo"} chain - The blockchain for the transaction
+   */
+  public async cancelTransaction(txTag: string, type: "deposit" | "withdraw", chain: "btc" | "exo"): Promise<void> {
+    try {
+      const tx = await this.getTransactionDetails(txTag, type, chain);
+      if (!tx) {
+        this.logger.warn("Transaction not found:", { txTag, type, chain });
+        return Promise.reject(new Error(`Transaction not found: txTag=${txTag}, type=${type}, chain=${chain}`));
+      }
+
+      if (tx.status !== Status.Pending && tx.status !== Status.Processing) {
+        this.logger.error("Only pending or processing transactions can be cancelled", {
+          txTag,
+          type,
+          chain,
+          status: tx.status,
+        });
+        return Promise.reject(
+          new Error(
+            `Only pending or processing transactions can be cancelled: txTag=${txTag}, type=${type}, chain=${chain}, status=${tx.status}`,
+          ),
+        );
+      }
+      //TODO:Failed.
+      await this.updateTransactionStatus(txTag, Status.Failed, type, chain);
+      this.logger.info("Transaction cancelled successfully", { txTag, type, chain, previousStatus: tx.status });
+
+      // Additional actions might be needed here, such as releasing any held funds or updating other related records
+    } catch (error) {
+      this.logger.error("Error cancelling transaction", {
+        txTag,
+        type,
+        chain,
+        error: {
+          message: error instanceof Error ? error.message : String(error),
+          stack: error instanceof Error ? error.stack : undefined,
+        },
+      });
+
+      throw new Error(`Failed to cancel transaction: txTag=${txTag}, type=${type}, chain=${chain}. Error: ${error}`);
+    }
+  }
+
+  /**
+   * Gets transactions by status.
+   * @public
+   * @param {Status} status - The status to filter by
+   * @param {"deposit" | "withdraw"} type - The type of transactions to retrieve
+   * @param {"btc" | "exo"} chain - The blockchain for the transactions
+   * @returns {Promise<CrossChainTx[]>} An array of transactions with the specified status
+   */
+  public async getTransactionsByStatus(
+    status: Status,
+    type: "deposit" | "withdraw",
+    chain: "btc" | "exo",
+  ): Promise<CrossChainTx[]> {
+    try {
+      const sql = `SELECT * FROM t_${type}_${chain}_txs WHERE status = ?`;
+      const params = [status];
+
+      const results = await DBHelper.queryMysql(sql, params);
+      return this.mapDbRowsToDepositTx(results);
+    } catch (error) {
+      this.logger.error("Error getting transactions by status:", {
+        status,
+        type,
+        chain,
+        error: {
+          message: error instanceof Error ? error.message : String(error),
+          stack: error instanceof Error ? error.stack : undefined,
+        },
+      });
+
+      throw error;
+    }
+  }
+
+  /**
+   * Gets the transaction history for a specific address.
+   * @public
+   * @param {string} address - The address to get the history for
+   * @param {"deposit" | "withdraw"} type - The type of transactions to retrieve
+   * @param {"btc" | "exo"} chain - The blockchain for the transactions
+   * @returns {Promise<CrossChainTx[]>} An array of transactions for the address
+   */
+  public async getTransactionHistory(
+    address: string,
+    type: "deposit" | "withdraw",
+    chain: "btc" | "exo",
+  ): Promise<CrossChainTx[]> {
+    try {
+      const sql = `SELECT * FROM t_${type}_${chain}_txs WHERE from_address = ? OR to_address = ? ORDER BY tx_time DESC`;
+      const params = [address, address];
+
+      const results = await DBHelper.queryMysql(sql, params);
+      return this.mapDbRowsToDepositTx(results);
+    } catch (error) {
+      this.logger.error("Error getting transaction history:", {
+        address,
+        type,
+        chain,
+        error: {
+          message: error instanceof Error ? error.message : String(error),
+          stack: error instanceof Error ? error.stack : undefined,
+        },
+      });
+
+      throw error;
+    }
+  }
+
+  /**
+   * Gets the transaction volume between two dates.
+   * @public
+   * @param {Date} startDate - The start date
+   * @param {Date} endDate - The end date
+   * @param {"deposit" | "withdraw"} type - The type of transactions to consider
+   * @param {"btc" | "exo"} chain - The blockchain for the transactions
+   * @returns {Promise<number>} The total transaction volume
+   */
+  public async getTransactionVolume(
+    startDate: Date,
+    endDate: Date,
+    type: "deposit" | "withdraw",
+    chain: "btc" | "exo",
+  ): Promise<number> {
+    try {
+      const sql = `SELECT SUM(amount) as total FROM t_${type}_${chain}_txs WHERE tx_time BETWEEN ? AND ? AND status = ?`;
+      const params = [startDate, endDate, Status.Success];
+
+      const results = await DBHelper.queryMysql(sql, params);
+      return results[0].total || 0;
+    } catch (error) {
+      this.logger.error("Error getting transaction volume:", {
+        startDate,
+        endDate,
+        type,
+        chain,
+        error: {
+          message: error instanceof Error ? error.message : String(error),
+          stack: error instanceof Error ? error.stack : undefined,
+        },
+      });
+
+      throw error;
+    }
+  }
+
+  /**
+   * Sets up signal handlers to gracefully shut down the application
+   * when receiving termination signals like SIGINT and SIGTERM.
+   * @returns {void} Does not return any value.
+   */
+  private setupSignalHandlers(): void {
+    process.on("SIGINT", () => {
+      this.logger.info("Received SIGINT. Gracefully shutting down.");
+      this.stop();
+    });
+
+    process.on("SIGTERM", () => {
+      this.logger.info("Received SIGTERM. Gracefully shutting down.");
+      this.stop();
+    });
+  }
+
+  /**
+   * Stops the CrossChainTxSrv.
+   * @public
+   */
+  public stop(): void {
+    this.isMonitoringActive = false;
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+    this.logger.info("CrossChainTxSrv stopped");
+  }
+}
+
+const crossChainTxSrv = new CrossChainTxSrv(300, 3000, 1000);
+crossChainTxSrv.start();
