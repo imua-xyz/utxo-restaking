@@ -1,8 +1,7 @@
-cat << EOF > entrypoint.sh
 #!/bin/bash
 
 # Choose the service to run based on the SERVICE_NAME environment variable
-case "\$SERVICE_NAME" in
+case "$SERVICE_NAME" in
   "btc")
     ts-node src/service/monitor.btc.ts
     ;;
@@ -17,6 +16,3 @@ case "\$SERVICE_NAME" in
     exit 1
     ;;
 esac
-EOF
-
-chmod +x entrypoint.sh
