@@ -17,7 +17,7 @@ COPY tsconfig.json ./
 COPY src ./src
 
 # Copy .env file
-COPY .env ./
+COPY .env.example ./.env
 
 # Install ts-node globally
 RUN npm install -g ts-node
