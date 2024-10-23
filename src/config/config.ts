@@ -116,3 +116,15 @@ export const cubeSignerConfig = {
     return getEnv("CUBE_SIGNER_TOKEN", null);
   },
 };
+
+/**
+ * Configuration for the database connection.
+ */
+export const dbConfig = {
+  /**
+   * The database connection URI.
+   */
+  get DB_URL() {
+    return getEnv("DB_URL")!.trim();
+  },
+};

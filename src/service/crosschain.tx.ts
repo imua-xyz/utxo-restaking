@@ -625,13 +625,11 @@ export class CrossChainTxSrv {
       for (const tx of transactions) {
         try {
           const btcTxTag = tx.tx_tag;
-          const txId = tx.tx_id.replace(/^0x/, '');
+          const txId = tx.tx_id.replace(/^0x/, "");
           const requestId = ethers.zeroPadBytes(ethers.toUtf8Bytes(txId), 32);
 
-
-
           // Prepare the transaction data
-          const data = this.exoContract.interface.encodeFunctionData("processPegOut", [btcTxTag,requestId, ]);
+          const data = this.exoContract.interface.encodeFunctionData("processPegOut", [btcTxTag, requestId]);
 
           const fromAddress = this.signatureExoSrv.getLocalWallet()?.address;
           const toAddress = this.exoContract.target;
