@@ -13,12 +13,19 @@ x-service-template: &service-template
   depends_on:
     mysql_db:
       condition: service_healthy
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
   logging:
     driver: json-file
     options:
       max-size: "10m"
       max-file: "3"
 
+x-healthcheck-template: &healthcheck-template
+  interval: 30s
+  timeout: 10s
+  retries: 3
+  start_period: 40s
 services:
   btc:
     <<: *service-template
@@ -26,11 +33,14 @@ services:
       - SERVICE_NAME=btc
     command: ["ts-node", "src/service/monitor.btc.ts"]
     healthcheck:
-      test: ["CMD", "node", "-e", "require('http').get('http://localhost:3000/health', (res) => { process.exit(res.statusCode === 200 ? 0 : 1) })"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 40s
+      <<: *healthcheck-template
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "require('http').get('http://localhost:3000/health', (res) => { process.exit(res.statusCode === 200 ? 0 : 1) })",
+        ]
 
   bridge:
     <<: *service-template
@@ -38,11 +48,14 @@ services:
       - SERVICE_NAME=bridge
     command: ["ts-node", "src/service/monitor.bridge.ts"]
     healthcheck:
-      test: ["CMD", "node", "-e", "require('http').get('http://localhost:3001/health', (res) => { process.exit(res.statusCode === 200 ? 0 : 1) })"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 40s
+      <<: *healthcheck-template
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "require('http').get('http://localhost:3001/health', (res) => { process.exit(res.statusCode === 200 ? 0 : 1) })",
+        ]
 
   exo:
     <<: *service-template
@@ -50,11 +63,14 @@ services:
       - SERVICE_NAME=exo
     command: ["ts-node", "src/service/monitor.exo.ts"]
     healthcheck:
-      test: ["CMD", "node", "-e", "require('http').get('http://localhost:3002/health', (res) => { process.exit(res.statusCode === 200 ? 0 : 1) })"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 40s
+      <<: *healthcheck-template
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "require('http').get('http://localhost:3002/health', (res) => { process.exit(res.statusCode === 200 ? 0 : 1) })",
+        ]
 
   mysql_db:
     image: mysql:8.0
@@ -69,7 +85,7 @@ services:
       - ./src/sql/init.sql:/docker-entrypoint-initdb.d/init.sql
       - ./src/sql/mysql_data:/var/lib/mysql
     ports:
-      - "${MYSQL_PORT:-3306}:3306"
+      - "${MYSQL_PORT:-3307}:3306"
     networks:
       - app_network
     healthcheck:

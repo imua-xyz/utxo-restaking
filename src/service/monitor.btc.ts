@@ -130,7 +130,9 @@ class MonitorBtcSrv {
   private async saveCrossChainTx(tx: CrossChainTx): Promise<void> {
     try {
       await DBHelper.queryMysql(
-        "INSERT INTO t_deposit_btc_txs (tx_tag, tx_id, vout, from_chain, to_chain, from_address, to_address, amount, fee, tx_time, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO t_deposit_btc_txs (tx_tag, tx_id, vout, from_chain," +
+          " to_chain, from_address, to_address,vault_address, amount, fee," +
+          " tx_time, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         [
           tx.txTag,
           tx.txId,
@@ -139,6 +141,7 @@ class MonitorBtcSrv {
           tx.toChain,
           tx.fromAddress,
           tx.toAddress,
+          btcConfig.VAULT_ADDRESS,
           tx.amount,
           tx.fee,
           tx.txTime,
