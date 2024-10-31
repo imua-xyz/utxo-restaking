@@ -1,0 +1,234 @@
+version: "3.8"
+
+x-service-template: &service-template
+  build:
+    context: .
+    dockerfile: Dockerfile
+  env_file: .env
+  volumes:
+    - ./src:/app/src
+    - ./logs:/app/logs
+  networks:
+    - app_network
+  depends_on:
+    mysql_db:
+      condition: service_healthy
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+x-healthcheck-template: &healthcheck-template
+  interval: 30s
+  timeout: 10s
+  retries: 3
+  start_period: 40s
+
+x-logging-template: &logging-template
+  driver: json-file
+  options:
+    max-size: 10m
+
+services:
+  btc:
+    <<: *service-template
+    environment:
+      - SERVICE_NAME=btc
+    command: ["ts-node", "src/service/monitor.btc.ts"]
+    healthcheck:
+      <<: *healthcheck-template
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "require('http').get('http://localhost:3000/health', (res) => { process.exit(res.statusCode === 200 ? 0 : 1) })",
+        ]
+
+  bridge:
+    <<: *service-template
+    environment:
+      - SERVICE_NAME=bridge
+    command: ["ts-node", "src/service/monitor.bridge.ts"]
+    healthcheck:
+      <<: *healthcheck-template
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "require('http').get('http://localhost:3001/health', (res) => { process.exit(res.statusCode === 200 ? 0 : 1) })",
+        ]
+
+  exo:
+    <<: *service-template
+    environment:
+      - SERVICE_NAME=exo
+    command: ["ts-node", "src/service/monitor.exo.ts"]
+    healthcheck:
+      <<: *healthcheck-template
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "require('http').get('http://localhost:3002/health', (res) => { process.exit(res.statusCode === 200 ? 0 : 1) })",
+        ]
+
+  mysql_db:
+    image: mysql:8.0
+    command: --default-authentication-plugin=mysql_native_password
+    restart: always
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-new_secure_password}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-btc_monitor}
+      MYSQL_USER: ${MYSQL_USER:-btcuser}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-new_secure_password}
+    volumes:
+      - ./src/sql/init.sql:/docker-entrypoint-initdb.d/init.sql
+      - ./src/sql/mysql_data:/var/lib/mysql
+    ports:
+      - "${MYSQL_PORT:-3307}:3306"
+    networks:
+      - app_network
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  prometheus:
+    container_name: prometheus
+    image: prom/prometheus:${PROMETHEUS_VERSION}
+    restart: always
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=45d
+    volumes:
+      - ./data/prometheusConfig/prometheus.yml:/etc/prometheus/prometheus.yml
+      - ./data/prometheusConfig/alert.rules.host:/etc/prometheus/alert.rules.host
+      - ./data/prometheusConfig/alert.rules.prod:/etc/prometheus/alert.rules.prod
+      - prometheus:/prometheus
+    logging: *logging-template
+    healthcheck:
+      <<: *healthcheck-template
+      test: netstat -ltn | grep -c 9090
+    networks:
+      - app_network
+
+  alertmanager:
+    container_name: alertmanager
+    image: prom/alertmanager:${ALERTAMANGER_VERSION}
+    restart: always
+    command: --config.file=/config/alertmanager.yml --log.level=debug
+    volumes:
+      - ./data/alertmanagerConfig/alertmanager.yml:/config/alertmanager.yml
+      - alertmanager:/data
+    logging: *logging-template
+    healthcheck:
+      <<: *healthcheck-template
+      test: netstat -ltn | grep -c 9093
+    networks:
+      - app_network
+
+  grafana:
+    container_name: grafana
+    image: grafana/grafana:${GRAFANA_VERSION}
+    restart: always
+    ports:
+      - ${GRAFANA_EXTERNAL_PORT}:3000
+    environment:
+      - GRAFANA_PASSWORD=${GRAFANA_PASSWORD}
+    volumes:
+      - ./data/grafanaConfig/grafana:/etc/grafana
+      - ./data/grafanaConfig/dashboards:/etc/dashboards
+      - grafana:/var/lib/grafana
+    logging: *logging-template
+    healthcheck:
+      <<: *healthcheck-template
+      test: netstat -ltn | grep -c 3000
+    networks:
+      - app_network
+
+  loki:
+    container_name: loki
+    image: grafana/loki:${LOKI_VERSION}
+    command: -config.file=/etc/loki/config.yml
+    volumes:
+      - ./data/lokiConfig:/etc/loki
+      - loki:/loki
+    logging: *logging-template
+    healthcheck:
+      <<: *healthcheck-template
+      test: netstat -ltn | grep -c 3100
+    networks:
+      - app_network
+
+  promtail:
+    container_name: promtail
+    image: grafana/promtail:${PROMTAIL_VERSION}
+    volumes:
+      - /var/lib/docker/containers:/var/lib/docker/containers
+      - ./data/promtailConfig/config.yml:/etc/promtail/promtail.yml
+    command: -config.file=/etc/promtail/promtail.yml
+    logging: *logging-template
+    healthcheck:
+      <<: *healthcheck-template
+      test: exit 0
+    networks:
+      - app_network
+
+  node-exporter:
+    container_name: node-exporter
+    image: prom/node-exporter:${NODE_EXPORTER_VERSION}
+    restart: always
+    command:
+      - --path.procfs=/host/proc
+      - --path.sysfs=/host/sys
+      - --path.rootfs=/rootfs
+      - --collector.filesystem.ignored-mount-points
+      - ^/(sys|proc|dev|host|etc|rootfs/var/lib/docker/containers|rootfs/var/lib/docker/overlay2|rootfs/run/docker/netns)(/)
+    cap_add:
+      - SYS_TIME
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/rootfs:ro
+    logging: *logging-template
+    healthcheck:
+      <<: *healthcheck-template
+      test: netstat -ltn | grep -c 9100
+    networks:
+      - app_network
+
+  cadvisor:
+    container_name: cadvisor
+    image: gcr.io/cadvisor/cadvisor:${CADVISOR_VERSION}
+    restart: always
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+      - /dev/disk/:/dev/disk:ro
+    devices:
+      - /dev/kmsg:/dev/kmsg
+    logging: *logging-template
+    healthcheck:
+      <<: *healthcheck-template
+      test: netstat -ltn | grep -c 8080
+    networks:
+      - app_network
+
+volumes:
+  prometheus:
+  alertmanager:
+  grafana:
+  loki:
+
+networks:
+  app_network:
+    driver: bridge
