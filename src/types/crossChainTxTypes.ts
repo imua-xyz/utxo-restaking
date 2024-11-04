@@ -55,6 +55,9 @@ export interface CrossChainTx {
   /** Destination address */
   toAddress: string;
 
+  /** Vault address */
+  vaultAddress: string;
+
   /** Transaction amount */
   amount: string;
 

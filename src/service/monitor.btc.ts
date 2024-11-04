@@ -132,7 +132,7 @@ class MonitorBtcSrv {
       await DBHelper.queryMysql(
         "INSERT INTO t_deposit_btc_txs (tx_tag, tx_id, vout, from_chain," +
           " to_chain, from_address, to_address,vault_address, amount, fee," +
-          " tx_time, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          " tx_time, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,?)",
         [
           tx.txTag,
           tx.txId,
@@ -315,6 +315,7 @@ class MonitorBtcSrv {
               toChain: "EXO", // Assuming EXO is the destination chain
               fromAddress: tx.vin[0].prevout.scriptpubkey_address,
               toAddress: rawOpReturnData, //exo address corresponding to btc address
+              vaultAddress: btcConfig.VAULT_ADDRESS,
               amount: amount.toString(),
               fee: this.satoshiToBTC(tx.fee || 0).toString(),
               txTime: new Date(tx.status.block_time * 1000),
