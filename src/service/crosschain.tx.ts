@@ -218,6 +218,7 @@ export class CrossChainTxSrv {
       toChain: row.to_chain, // Map to_chain to toChain
       fromAddress: row.from_address, // Map from_address to fromAddress
       toAddress: row.to_address, // Map to_address to toAddress
+      vaultAddress: row.vault_address, // Map vault_address to vaultAddress
       amount: row.amount, // Directly assign amount
       fee: row.fee, // Directly assign fee
       txTime: new Date(row.tx_time), // Ensure tx_time is converted to Date object
@@ -239,6 +240,7 @@ export class CrossChainTxSrv {
       toChain: row.to_chain, // Map to_chain to toChain
       fromAddress: row.from_address, // Map from_address to fromAddress
       toAddress: row.to_address, // Map to_address to toAddress
+      vaultAddress: row.vault_address, // Map vault_address to vaultAddress
       amount: row.amount, // Directly assign amount
       fee: row.fee, // Directly assign fee
       txTime: new Date(row.tx_time), // Ensure tx_time is converted to Date object
