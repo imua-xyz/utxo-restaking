@@ -38,6 +38,7 @@ describe("CrossChainTxSrv", () => {
     toChain: "EXO",
     fromAddress: "tb1pdwf5ar0kxr2sdhxw28wqhjwzynzlkdrqlgx8ju3sr02hkldqmlfspm0mmh",
     toAddress: "tb1qqytgqkzvg48p700s46n57wfgaf04h7ca5m03qcschaawv9qqw2vsp67ku4",
+    vaultAddress: "tb1qpgk5kcsyh5vem49n4dsw8r7x20s42w0p27p0km",
     amount: "1.0",
     fee: "0.1",
     status: Status.Pending,

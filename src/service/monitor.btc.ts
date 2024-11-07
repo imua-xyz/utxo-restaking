@@ -174,7 +174,7 @@ class MonitorBtcSrv {
   }
 
   /**
-   * Updates the status and transaction time of a withdraw transaction.
+   * Updates the status and transaction time of a withdrawal transaction.
    * This method updates the status and transaction time in the database
    * for a given Bitcoin withdrawal transaction ID.
    * @private
