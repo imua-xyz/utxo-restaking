@@ -23,7 +23,7 @@ export class CrossChainTxSrv {
   private timer: NodeJS.Timeout | null = null;
   private isMonitoringActive = true;
   private readonly BTC_TOKEN = "0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599";
-  private readonly isDebug = true;
+  private readonly isDebug = false;
 
   /**
    * Creates an instance of CrossChainTxSrv.
@@ -298,15 +298,14 @@ export class CrossChainTxSrv {
       if (tx.fromChain === "BTC" && tx.toChain === "EXO") {
         await this.processBtcToExo(tx);
         await this.updateTransactionStatus(tx.txTag, Status.Processing, "deposit", "btc");
-        //await this.recordProcessingTime(tx.txTag);
         this.logger.info("Deposit transaction is processing:", { txTag: tx.txTag });
       } else {
         this.logger.error(`Unsupported chain combination for deposit: ${tx.fromChain} to ${tx.toChain}`);
-        await this.updateTransactionStatus(tx.txTag, Status.Failed, "deposit", "btc");
+        // await this.updateTransactionStatus(tx.txTag, Status.Failed, "deposit", "btc");
       }
     } catch (error) {
       this.logger.error("Error processing deposit transaction:", { txTag: tx.txTag, error });
-      await this.updateTransactionStatus(tx.txTag, Status.Failed, "deposit", "btc");
+      // await this.updateTransactionStatus(tx.txTag, Status.Failed, "deposit", "btc");
     }
   }
 
