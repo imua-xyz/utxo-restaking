@@ -222,5 +222,5 @@ dist
 
 # DynamoDB Local files
 .dynamodb/
-src/sql/mysql_data/
+data/
 

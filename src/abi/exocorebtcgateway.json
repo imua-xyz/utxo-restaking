@@ -433,19 +433,19 @@
     "name": "inboundBytesNonce",
     "inputs": [
       {
-        "name": "eid",
+        "name": "",
         "type": "uint32",
         "internalType": "uint32"
       },
       {
-        "name": "sender",
+        "name": "",
         "type": "bytes",
         "internalType": "bytes"
       }
     ],
     "outputs": [
       {
-        "name": "nonce",
+        "name": "",
         "type": "uint64",
         "internalType": "uint64"
       }
@@ -470,14 +470,14 @@
     "name": "isWhitelistedToken",
     "inputs": [
       {
-        "name": "token",
+        "name": "",
         "type": "address",
         "internalType": "address"
       }
     ],
     "outputs": [
       {
-        "name": "whitelisted",
+        "name": "",
         "type": "bool",
         "internalType": "bool"
       }
@@ -1620,6 +1620,17 @@
   },
   {
     "type": "error",
+    "name": "InvalidRequestStatus",
+    "inputs": [
+      {
+        "name": "requestId",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ]
+  },
+  {
+    "type": "error",
     "name": "InvalidSignature",
     "inputs": []
   },
@@ -1641,6 +1652,28 @@
         "name": "clientChainId",
         "type": "uint32",
         "internalType": "uint32"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "RequestAlreadyExists",
+    "inputs": [
+      {
+        "name": "requestId",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "RequestNotFound",
+    "inputs": [
+      {
+        "name": "requestId",
+        "type": "bytes32",
+        "internalType": "bytes32"
       }
     ]
   },
