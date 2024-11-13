@@ -7,7 +7,7 @@ x-service-template: &service-template
   env_file: ./data/.env
   volumes:
     - ./src:/app/src
-    - ./logs:/app/logs
+    - ./data/logs:/app/logs
   networks:
     - app_network
   depends_on:
