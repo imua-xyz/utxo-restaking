@@ -1,0 +1,53 @@
+name: Deploy to Amazon ECS
+
+on:
+  push:
+    branches: [ "main" ]
+
+env:
+  # Configure these environment variables for your AWS and ECS setup
+  AWS_REGION: us-west-1        # The AWS region where your ECS cluster is located
+  ECS_SERVICE: my-service      # The name of your ECS service
+  ECS_CLUSTER: my-cluster      # The name of your ECS cluster
+  ECS_TASK_DEFINITION: .aws/task-definition.json  # Path to your ECS task definition file
+  CONTAINER_NAME: my-container # The name of the container in your task definition
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Deploy
+    runs-on: ubuntu-latest
+    environment: production
+
+    steps:
+      # 1: Check out the repository code
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # 2: Configure AWS credentials for accessing AWS services
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v1
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      # 3: Update the ECS task definition with the new container image
+      - name: Update ECS task definition
+        id: task-def
+        uses: aws-actions/amazon-ecs-render-task-definition@v1
+        with:
+          task-definition: ${{ env.ECS_TASK_DEFINITION }}
+          container-name: ${{ env.CONTAINER_NAME }}
+          image: ${{ secrets.CONTAINER_IMAGE }}  # Use a pre-defined image from GitHub secrets
+
+      # 4: Deploy the updated task definition to ECS
+      - name: Deploy to Amazon ECS
+        uses: aws-actions/amazon-ecs-deploy-task-definition@v1
+        with:
+          task-definition: ${{ steps.task-def.outputs.task-definition }}
+          service: ${{ env.ECS_SERVICE }}
+          cluster: ${{ env.ECS_CLUSTER }}
+          wait-for-service-stability: true  # Ensures the deployment is stable before completing
