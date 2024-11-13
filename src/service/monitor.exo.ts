@@ -235,7 +235,7 @@ class MonitorExoSrv {
    * @private
    */
   private async handleDepositCompletedEvent(...args: any[]) {
-    const [btcTxTag, token, depositorExoAddr, depositorBtcAddr, amount, updatedBalance] = args;
+    const [btcTxTag, depositorExoAddr, token, depositorBtcAddr, amount, updatedBalance] = args;
     const eventData = this.parseEventData(
       { btcTxTag, depositorExoAddr, token, depositorBtcAddr, amount, updatedBalance },
       this.DEPOSIT_COMPLETED_EVENT,
