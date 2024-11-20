@@ -4,7 +4,7 @@ import { DBHelper } from "../utils/dbhelper";
 import { btcConfig, exoChainConfig } from "../config/config";
 import { SignatureExoSrv } from "./signature.exo";
 import { execBtcPrincipalTransaction, execBtcRewardTransaction } from "../cubist/transaction";
-import { CLIENT_BTC_CHAINID, CrossChainTx, EXOCORE_CHAINID, InterchainMsg, Status } from "../types/crossChainTxTypes";
+import { CLIENT_BTC_CHAINID, CrossChainTx, EXOCORE_CHAINID, StakeMsg, Status } from "../types/crossChainTxTypes";
 import exocoreBtcGatewayABI from "../abi/exocorebtcgateway.json";
 
 /**
@@ -22,7 +22,6 @@ export class CrossChainTxSrv {
   private signatureExoSrv: SignatureExoSrv;
   private timer: NodeJS.Timeout | null = null;
   private isMonitoringActive = true;
-  private readonly BTC_TOKEN = "0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599";
   private readonly isDebug = false;
 
   /**
@@ -250,23 +249,21 @@ export class CrossChainTxSrv {
   }
 
   /**
-   * Converts a CrossChainTx object to an InterchainMsg object.
+   * Converts a CrossChainTx object to an StakeMsg object.
    * @private
    * @param {CrossChainTx} tx - The cross-chain transaction
-   * @returns {Promise<InterchainMsg>} The interchain message
+   * @returns {Promise<StakeMsg>} The interchain message
    */
-  private async convertToInterchainMsg(tx: CrossChainTx): Promise<InterchainMsg> {
+  private async convertToInterchainMsg(tx: CrossChainTx): Promise<StakeMsg> {
     const nonce = this.isDebug ? 1 : await this.getNonce(tx.fromAddress);
     return {
-      srcChainID: tx.fromChain === "BTC" ? CLIENT_BTC_CHAINID : EXOCORE_CHAINID,
-      dstChainID: tx.toChain === "BTC" ? CLIENT_BTC_CHAINID : EXOCORE_CHAINID,
+      chainId: tx.fromChain === "BTC" ? CLIENT_BTC_CHAINID : EXOCORE_CHAINID,
       srcAddress: ethers.toUtf8Bytes(tx.fromAddress),
-      dstAddress: ethers.toUtf8Bytes(tx.toAddress),
-      token: this.BTC_TOKEN,
+      exocoreAddress: tx.toAddress,
+      operator: "",
       amount: ethers.parseEther(tx.amount),
       nonce: nonce,
       txTag: ethers.toUtf8Bytes(tx.txTag),
-      payload: ethers.toUtf8Bytes("0x"),
     };
   }
   /**
@@ -399,9 +396,9 @@ export class CrossChainTxSrv {
    */
   private async prepareDepositTransactionData(tx: CrossChainTx): Promise<string> {
     try {
-      const interChainMsg = await this.convertToInterchainMsg(tx);
-      const signature = await this.signatureExoSrv.signMessageABI(interChainMsg);
-      return this.exoContract.interface.encodeFunctionData("depositTo", [interChainMsg, signature]);
+      const stakeMsg = await this.convertToInterchainMsg(tx);
+      const signature = await this.signatureExoSrv.signMessageABI(stakeMsg);
+      return this.exoContract.interface.encodeFunctionData("depositTo", [stakeMsg, signature]);
     } catch (error) {
       this.logger.error("Error preparing deposit transaction data:", {
         message: error instanceof Error ? error.message : String(error),
