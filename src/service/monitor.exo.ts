@@ -189,20 +189,20 @@ class MonitorExoSrv {
     switch (eventType) {
       case this.DEPOSIT_COMPLETED_EVENT:
         return {
+          srcChainId: args.srcChainId,
           btcTxTag: utf8BytesToString(args.btcTxTag),
           depositorExoAddr: ethers.getAddress(args.depositorExoAddr.slice(0, 42)),
-          token: args.token,
-          depositorBtcAddr: utf8BytesToString(args.depositorBtcAddr),
+          depositorClientChainAddr: utf8BytesToString(args.depositorBtcAddr),
           amount: args.amount.toString(),
           updatedBalance: args.updatedBalance.toString(),
         };
       case this.WITHDRAW_PRINCIPAL_COMPLETED_EVENT:
       case this.WITHDRAW_PRINCIPAL_REQUESTED_EVENT:
         return {
+          srcChainId: args.srcChainId,
           requestId: args.requestId.toString(),
           withdrawerExoAddr: args.withdrawerExoAddr,
-          token: args.token,
-          withdrawerBtcAddr: utf8BytesToString(args.withdrawerBtcAddr),
+          withdrawerClientChainAddr: utf8BytesToString(args.withdrawerClientChainAddr),
           amount: convertToBigDecimal(args.amount),
           updatedBalance: convertToBigDecimal(args.updatedBalance),
           txId: args.txId,
@@ -211,10 +211,10 @@ class MonitorExoSrv {
       case this.WITHDRAW_REWARD_REQUESTED_EVENT:
       case this.WITHDRAW_REWARD_COMPLETED_EVENT:
         return {
+          srcChainId: args.srcChainId,
           requestId: args.requestId,
           withdrawerExoAddr: args.withdrawerExoAddr,
-          token: args.token,
-          withdrawerBtcAddr: utf8BytesToString(args.withdrawerBtcAddr),
+          withdrawerClientChainAddr: utf8BytesToString(args.withdrawerClientChainAddr),
           amount: convertToBigDecimal(args.amount),
           updatedBalance: convertToBigDecimal(args.updatedBalance),
           txId: args.txId,
@@ -235,9 +235,9 @@ class MonitorExoSrv {
    * @private
    */
   private async handleDepositCompletedEvent(...args: any[]) {
-    const [btcTxTag, depositorExoAddr, token, depositorBtcAddr, amount, updatedBalance] = args;
+    const [srcChainId, btcTxTag, depositorExoAddr, depositorBtcAddr, amount, updatedBalance] = args;
     const eventData = this.parseEventData(
-      { btcTxTag, depositorExoAddr, token, depositorBtcAddr, amount, updatedBalance },
+      { srcChainId, btcTxTag, depositorExoAddr, depositorBtcAddr, amount, updatedBalance },
       this.DEPOSIT_COMPLETED_EVENT,
     );
     if (!eventData) return; // Ignore unknown event types
@@ -682,7 +682,7 @@ class MonitorExoSrv {
           "EXO",
           "BTC",
           btcConfig.VAULT_ADDRESS,
-          eventData.withdrawerBtcAddr,
+          eventData.withdrawerClientChainAddr,
           eventData.amount,
           0,
           new Date(Number(eventData.txTime) * 1000),
@@ -718,16 +718,16 @@ class MonitorExoSrv {
     try {
       const result = await DBHelper.queryMysql(
         "UPDATE t_withdraw_exo_txs SET status = ?, updated_at = NOW() WHERE withdrawer = ? AND type = ?",
-        [Status.Processing, eventData.withdrawerBtcAddr, type],
+        [Status.Processing, eventData.withdrawerClientChainAddr, type],
       );
       this.logger.info(`Successfully updated ${type} withdrawal status`, {
-        withdrawerBtcAddr: eventData.withdrawerBtcAddr,
+        withdrawerBtcAddr: eventData.withdrawerClientChainAddr,
         type: type,
         affectedRows: result.affectedRows,
       });
     } catch (error) {
       this.logger.error(`Error updating ${type} withdrawal status`, {
-        withdrawerBtcAddr: eventData.withdrawerBtcAddr,
+        withdrawerBtcAddr: eventData.withdrawerClientChainAddr,
         type: type,
         error: error,
       });

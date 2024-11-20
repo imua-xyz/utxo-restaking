@@ -72,8 +72,9 @@ export interface CrossChainTx {
 
 // Define the structure for event data
 export interface EventData {
+  srcChainId: string;
   // Token involved in the event
-  token: string;
+  token?: string;
 
   // Amount of tokens involved in the event
   amount: string;
@@ -88,13 +89,13 @@ export interface EventData {
   btcTxTag?: string;
 
   // Optional: Btc address of the depositor
-  depositorBtcAddr?: string;
+  depositorClientChainAddr?: string;
 
   // Optional: Exocore address of the depositor
   depositorExoAddr?: string;
 
   // Optional: Btc address of the withdrawer
-  withdrawerBtcAddr?: string;
+  withdrawerClientChainAddr?: string;
 
   // Optional: Exocore address of the withdrawer
   withdrawerExoAddr?: string;
