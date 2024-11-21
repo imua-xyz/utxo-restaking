@@ -4,7 +4,7 @@ import { ethers } from "ethers";
 
 // Chain ID constants
 export const CLIENT_BTC_CHAINID = 1;
-export const EXOCORE_CHAINID = 2;
+export const CLIENT_DOGE_CHAINID = 2;
 
 export interface StakeMsg {
   chainId: number; // ClientChainID

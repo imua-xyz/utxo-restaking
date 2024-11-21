@@ -4,7 +4,7 @@ jest.setTimeout(60 * 1000);
 import { SignatureExoSrv } from "../../service/signature.exo";
 import { TransactionRequest, ethers } from "ethers";
 import { exoChainConfig } from "../../config/config";
-import { StakeMsg, StakeMsgSchema, CLIENT_BTC_CHAINID, EXOCORE_CHAINID } from "../../types/crossChainTxTypes";
+import { StakeMsg, StakeMsgSchema, CLIENT_BTC_CHAINID } from "../../types/crossChainTxTypes";
 
 describe("SignatureExoSrv", () => {
   const apiUrl = exoChainConfig.EXOCORE_RPC;

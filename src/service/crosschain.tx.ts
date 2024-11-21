@@ -4,7 +4,7 @@ import { DBHelper } from "../utils/dbhelper";
 import { btcConfig, exoChainConfig } from "../config/config";
 import { SignatureExoSrv } from "./signature.exo";
 import { execBtcPrincipalTransaction, execBtcRewardTransaction } from "../cubist/transaction";
-import { CLIENT_BTC_CHAINID, CrossChainTx, EXOCORE_CHAINID, StakeMsg, Status } from "../types/crossChainTxTypes";
+import { CLIENT_BTC_CHAINID, CLIENT_DOGE_CHAINID, CrossChainTx, StakeMsg, Status } from "../types/crossChainTxTypes";
 import exocoreBtcGatewayABI from "../abi/exocorebtcgateway.json";
 
 /**
@@ -257,9 +257,9 @@ export class CrossChainTxSrv {
   private async convertToInterchainMsg(tx: CrossChainTx): Promise<StakeMsg> {
     const nonce = this.isDebug ? 1 : await this.getNonce(tx.fromAddress);
     return {
-      chainId: tx.fromChain === "BTC" ? CLIENT_BTC_CHAINID : EXOCORE_CHAINID,
+      chainId: tx.fromChain === "BTC" ? CLIENT_BTC_CHAINID : CLIENT_DOGE_CHAINID,
       srcAddress: ethers.toUtf8Bytes(tx.fromAddress),
-      exocoreAddress: tx.toAddress,
+      exocoreAddress: tx.toAddress.toLowerCase(),
       operator: "",
       amount: ethers.parseEther(tx.amount),
       nonce: nonce,
