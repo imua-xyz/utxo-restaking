@@ -257,9 +257,9 @@ class MonitorExoSrv {
    * @private
    */
   private async handleWithdrawPrincipalCompletedEvent(...args: any[]) {
-    const [requestId, withdrawerExoAddr, token, withdrawerBtcAddr, amount, updatedBalance] = args;
+    const [srcChainId, requestId, withdrawerExoAddr, withdrawerClientChainAddr, amount, updatedBalance] = args;
     const eventData = this.parseEventData(
-      { requestId, withdrawerExoAddr, token, withdrawerBtcAddr, amount, updatedBalance },
+      { srcChainId, requestId, withdrawerExoAddr, withdrawerClientChainAddr, amount, updatedBalance },
       this.WITHDRAW_PRINCIPAL_COMPLETED_EVENT,
     );
     if (!eventData) return; // Ignore unknown event types
@@ -279,10 +279,10 @@ class MonitorExoSrv {
    * @private
    */
   private async handleWithdrawRewardCompletedEvent(...args: any[]) {
-    const [requestId, withdrawerExoAddr, token, withdrawerBtcAddr, amount, updatedBalance] = args;
+    const [srcChainId, requestId, withdrawerExoAddr, withdrawerClientChainAddr, amount, updatedBalance] = args;
 
     const eventData = this.parseEventData(
-      { requestId, withdrawerExoAddr, token, withdrawerBtcAddr, amount, updatedBalance },
+      { srcChainId, requestId, withdrawerExoAddr, withdrawerClientChainAddr, amount, updatedBalance },
       this.WITHDRAW_REWARD_COMPLETED_EVENT,
     );
     if (!eventData) return; // Ignore unknown event types
@@ -304,10 +304,11 @@ class MonitorExoSrv {
    */
   private async handleWithdrawPrincipalRequestedEvent(...args: any[]): Promise<void> {
     // Handle logic for WithdrawPrincipalRequestedEvent
-    const [requestId, withdrawerExoAddr, token, withdrawerBtcAddr, amount, updatedBalance, txId, txTime] = args;
+    const [srcChainId, requestId, withdrawerExoAddr, withdrawerClientChainAddr, amount, updatedBalance, txId, txTime] =
+      args;
 
     const eventData = this.parseEventData(
-      { requestId, withdrawerExoAddr, token, withdrawerBtcAddr, amount, updatedBalance, txId, txTime },
+      { srcChainId, requestId, withdrawerExoAddr, withdrawerClientChainAddr, amount, updatedBalance, txId, txTime },
       this.WITHDRAW_PRINCIPAL_REQUESTED_EVENT,
     );
     if (!eventData) return; // Ignore unknown event types
@@ -330,9 +331,10 @@ class MonitorExoSrv {
    */
   private async handleWithdrawRewardRequestedEvent(...args: any[]): Promise<void> {
     // Handle logic for WithdrawRewardRequestedEvent
-    const [requestId, withdrawerExoAddr, token, withdrawerBtcAddr, amount, updatedBalance, txId, txTime] = args;
+    const [srcChainId, requestId, withdrawerExoAddr, withdrawerClientChainAddr, amount, updatedBalance, txId, txTime] =
+      args;
     const eventData = this.parseEventData(
-      { requestId, withdrawerExoAddr, token, withdrawerBtcAddr, amount, updatedBalance, txId, txTime },
+      { srcChainId, requestId, withdrawerExoAddr, withdrawerClientChainAddr, amount, updatedBalance, txId, txTime },
       this.WITHDRAW_REWARD_REQUESTED_EVENT,
     );
     if (!eventData) return; // Ignore unknown event types
@@ -721,13 +723,13 @@ class MonitorExoSrv {
         [Status.Processing, eventData.withdrawerClientChainAddr, type],
       );
       this.logger.info(`Successfully updated ${type} withdrawal status`, {
-        withdrawerBtcAddr: eventData.withdrawerClientChainAddr,
+        withdrawerClientChainAddr: eventData.withdrawerClientChainAddr,
         type: type,
         affectedRows: result.affectedRows,
       });
     } catch (error) {
       this.logger.error(`Error updating ${type} withdrawal status`, {
-        withdrawerBtcAddr: eventData.withdrawerClientChainAddr,
+        withdrawerClientChainAddr: eventData.withdrawerClientChainAddr,
         type: type,
         error: error,
       });
