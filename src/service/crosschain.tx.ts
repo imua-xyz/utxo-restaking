@@ -5,7 +5,7 @@ import { btcConfig, exoChainConfig } from "../config/config";
 import { SignatureExoSrv } from "./signature.exo";
 import { execBtcPrincipalTransaction, execBtcRewardTransaction } from "../cubist/transaction";
 import { CLIENT_BTC_CHAINID, CLIENT_DOGE_CHAINID, CrossChainTx, StakeMsg, Status } from "../types/crossChainTxTypes";
-import exocoreBtcGatewayABI from "../abi/exocorebtcgateway.json";
+import utxoGatewayABI from "../abi/utxogateway.json";
 
 /**
  * CrossChainTxSrv
@@ -44,7 +44,7 @@ export class CrossChainTxSrv {
 
     // Initialize Exocore provider and contract
     this.exoProvider = new ethers.JsonRpcProvider(exoChainConfig.EXOCORE_RPC);
-    this.exoContract = new ethers.Contract(exoChainConfig.CONTRACT_ADDRESS, exocoreBtcGatewayABI, this.exoProvider);
+    this.exoContract = new ethers.Contract(exoChainConfig.CONTRACT_ADDRESS, utxoGatewayABI, this.exoProvider);
     this.signatureExoSrv = new SignatureExoSrv(exoChainConfig.EXOCORE_RPC, true);
 
     this.setupSignalHandlers();
@@ -396,9 +396,14 @@ export class CrossChainTxSrv {
    */
   private async prepareDepositTransactionData(tx: CrossChainTx): Promise<string> {
     try {
+      const witnessAddr = exoChainConfig.WITNESS_ADDRESS;
       const stakeMsg = await this.convertToInterchainMsg(tx);
       const signature = await this.signatureExoSrv.signMessageABI(stakeMsg);
-      return this.exoContract.interface.encodeFunctionData("depositTo", [stakeMsg, signature]);
+      return this.exoContract.interface.encodeFunctionData("submitProofForStakeMsg", [
+        witnessAddr,
+        stakeMsg,
+        signature,
+      ]);
     } catch (error) {
       this.logger.error("Error preparing deposit transaction data:", {
         message: error instanceof Error ? error.message : String(error),
