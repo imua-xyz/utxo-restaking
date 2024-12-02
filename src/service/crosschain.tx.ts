@@ -22,7 +22,7 @@ export class CrossChainTxSrv {
   private signatureExoSrv: SignatureExoSrv;
   private timer: NodeJS.Timeout | null = null;
   private isMonitoringActive = true;
-  private readonly isDebug = false;
+  private readonly isDebug = true;
 
   /**
    * Creates an instance of CrossChainTxSrv.
@@ -257,8 +257,8 @@ export class CrossChainTxSrv {
   private async convertToInterchainMsg(tx: CrossChainTx): Promise<StakeMsg> {
     const nonce = this.isDebug ? 1 : await this.getNonce(tx.fromChain);
     return {
-      chainId: ClientChainId[tx.fromChain],
-      srcAddress: ethers.toUtf8Bytes(tx.fromAddress),
+      clientChainId: ClientChainId[tx.fromChain],
+      clientAddress: ethers.toUtf8Bytes(tx.fromAddress),
       exocoreAddress: tx.toAddress.toLowerCase(),
       operator: "",
       amount: ethers.parseEther(tx.amount),

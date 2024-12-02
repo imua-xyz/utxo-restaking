@@ -15,8 +15,8 @@ export const ClientChainId: Record<ClientChain, number> = {
 } as const;
 
 export interface StakeMsg {
-  chainId: number; // ClientChainID
-  srcAddress: Uint8Array | string; // The address of the depositor on the source chain
+  clientChainId: number; // ClientChainID
+  clientAddress: Uint8Array | string; // The address of the depositor on the source chain
   exocoreAddress: string; // The address of the depositor on the Exocore chain
   operator: string; // The operator to delegate to, would only deposit to exocore address if operator is empty
   amount: ethers.BigNumberish; // Deposit amount
@@ -25,8 +25,8 @@ export interface StakeMsg {
 }
 
 export const StakeMsgSchema = [
-  { name: "chainId", type: "uint32" },
-  { name: "srcAddress", type: "bytes" },
+  { name: "clientChainId", type: "uint8" },
+  { name: "clientAddress", type: "bytes" },
   { name: "exocoreAddress", type: "address" },
   { name: "operator", type: "string" },
   { name: "amount", type: "uint256" },

@@ -36,8 +36,8 @@ describe("SignatureExoSrv", () => {
 
     it("should sign a StakeMsg correctly", async () => {
       const msg: StakeMsg = {
-        chainId: ClientChainId.BTC,
-        srcAddress: "tb1qll4r3nktn7l6ng678g99nzcveusvnsgrmdsyhr",
+        clientChainId: ClientChainId.BTC,
+        clientAddress: "tb1qll4r3nktn7l6ng678g99nzcveusvnsgrmdsyhr",
         exocoreAddress: "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
         operator: "",
         amount: ethers.parseEther("0.000049"),
@@ -71,8 +71,8 @@ describe("SignatureExoSrv", () => {
 
     it("should sign a StakeMsg correctly", async () => {
       const msg: StakeMsg = {
-        chainId: 1,
-        srcAddress: "tb1q5xctf2t77uru6nekpq5wluufc6geq8v6agf93u",
+        clientChainId: 1,
+        clientAddress: "tb1q5xctf2t77uru6nekpq5wluufc6geq8v6agf93u",
         exocoreAddress: "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
         operator: "",
         amount: ethers.parseEther("0.000039900000000000"),
