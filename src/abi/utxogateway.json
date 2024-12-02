@@ -217,7 +217,7 @@
     "name": "activateStakingForClientChain",
     "inputs": [
       {
-        "name": "clientChain_",
+        "name": "clientChainId",
         "type": "uint8",
         "internalType": "enum UTXOGatewayStorage.ClientChainID"
       }
@@ -227,12 +227,12 @@
   },
   {
     "type": "function",
-    "name": "addWitness",
+    "name": "addWitnesses",
     "inputs": [
       {
-        "name": "_witness",
-        "type": "address",
-        "internalType": "address"
+        "name": "witnesses",
+        "type": "address[]",
+        "internalType": "address[]"
       }
     ],
     "outputs": [],
@@ -327,10 +327,10 @@
   },
   {
     "type": "function",
-    "name": "getClientChainAddress",
+    "name": "getClientAddress",
     "inputs": [
       {
-        "name": "chainId",
+        "name": "clientChainId",
         "type": "uint8",
         "internalType": "enum UTXOGatewayStorage.ClientChainID"
       },
@@ -354,12 +354,12 @@
     "name": "getExocoreAddress",
     "inputs": [
       {
-        "name": "chainId",
+        "name": "clientChainId",
         "type": "uint8",
         "internalType": "enum UTXOGatewayStorage.ClientChainID"
       },
       {
-        "name": "clientChainAddress",
+        "name": "clientAddress",
         "type": "bytes",
         "internalType": "bytes"
       }
@@ -378,7 +378,7 @@
     "name": "getPegOutRequest",
     "inputs": [
       {
-        "name": "clientChain",
+        "name": "clientChainId",
         "type": "uint8",
         "internalType": "enum UTXOGatewayStorage.ClientChainID"
       },
@@ -395,7 +395,7 @@
         "internalType": "struct UTXOGatewayStorage.PegOutRequest",
         "components": [
           {
-            "name": "chainId",
+            "name": "clientChainId",
             "type": "uint8",
             "internalType": "enum UTXOGatewayStorage.ClientChainID"
           },
@@ -410,7 +410,7 @@
             "internalType": "address"
           },
           {
-            "name": "clientChainAddress",
+            "name": "clientAddress",
             "type": "bytes",
             "internalType": "bytes"
           },
@@ -613,7 +613,7 @@
     "name": "nextInboundNonce",
     "inputs": [
       {
-        "name": "srcChainId",
+        "name": "clientChainId",
         "type": "uint8",
         "internalType": "enum UTXOGatewayStorage.ClientChainID"
       }
@@ -739,7 +739,7 @@
     ],
     "outputs": [
       {
-        "name": "chainId",
+        "name": "clientChainId",
         "type": "uint8",
         "internalType": "enum UTXOGatewayStorage.ClientChainID"
       },
@@ -754,7 +754,7 @@
         "internalType": "address"
       },
       {
-        "name": "clientChainAddress",
+        "name": "clientAddress",
         "type": "bytes",
         "internalType": "bytes"
       },
@@ -776,7 +776,7 @@
     "name": "processNextPegOut",
     "inputs": [
       {
-        "name": "clientChain",
+        "name": "clientChainId",
         "type": "uint8",
         "internalType": "enum UTXOGatewayStorage.ClientChainID"
       }
@@ -788,7 +788,7 @@
         "internalType": "struct UTXOGatewayStorage.PegOutRequest",
         "components": [
           {
-            "name": "chainId",
+            "name": "clientChainId",
             "type": "uint8",
             "internalType": "enum UTXOGatewayStorage.ClientChainID"
           },
@@ -803,7 +803,7 @@
             "internalType": "address"
           },
           {
-            "name": "clientChainAddress",
+            "name": "clientAddress",
             "type": "bytes",
             "internalType": "bytes"
           },
@@ -837,12 +837,12 @@
         "internalType": "struct UTXOGatewayStorage.StakeMsg",
         "components": [
           {
-            "name": "chainId",
+            "name": "clientChainId",
             "type": "uint8",
             "internalType": "enum UTXOGatewayStorage.ClientChainID"
           },
           {
-            "name": "srcAddress",
+            "name": "clientAddress",
             "type": "bytes",
             "internalType": "bytes"
           },
@@ -927,12 +927,12 @@
   },
   {
     "type": "function",
-    "name": "removeWitness",
+    "name": "removeWitnesses",
     "inputs": [
       {
-        "name": "_witness",
-        "type": "address",
-        "internalType": "address"
+        "name": "witnesses",
+        "type": "address[]",
+        "internalType": "address[]"
       }
     ],
     "outputs": [],
@@ -973,12 +973,12 @@
         "internalType": "struct UTXOGatewayStorage.StakeMsg",
         "components": [
           {
-            "name": "chainId",
+            "name": "clientChainId",
             "type": "uint8",
             "internalType": "enum UTXOGatewayStorage.ClientChainID"
           },
           {
-            "name": "srcAddress",
+            "name": "clientAddress",
             "type": "bytes",
             "internalType": "bytes"
           },
@@ -1050,12 +1050,12 @@
         "internalType": "struct UTXOGatewayStorage.StakeMsg",
         "components": [
           {
-            "name": "chainId",
+            "name": "clientChainId",
             "type": "uint8",
             "internalType": "enum UTXOGatewayStorage.ClientChainID"
           },
           {
-            "name": "srcAddress",
+            "name": "clientAddress",
             "type": "bytes",
             "internalType": "bytes"
           },
@@ -1238,9 +1238,9 @@
     "inputs": [
       {
         "name": "clientChainId",
-        "type": "uint32",
+        "type": "uint8",
         "indexed": false,
-        "internalType": "uint32"
+        "internalType": "enum UTXOGatewayStorage.ClientChainID"
       }
     ],
     "anonymous": false
@@ -1251,9 +1251,9 @@
     "inputs": [
       {
         "name": "clientChainId",
-        "type": "uint32",
+        "type": "uint8",
         "indexed": false,
-        "internalType": "uint32"
+        "internalType": "enum UTXOGatewayStorage.ClientChainID"
       }
     ],
     "anonymous": false
@@ -1691,9 +1691,9 @@
     "inputs": [
       {
         "name": "clientChainId",
-        "type": "uint32",
+        "type": "uint8",
         "indexed": false,
-        "internalType": "uint32"
+        "internalType": "enum UTXOGatewayStorage.ClientChainID"
       },
       {
         "name": "token",
@@ -1710,9 +1710,9 @@
     "inputs": [
       {
         "name": "clientChainId",
-        "type": "uint32",
+        "type": "uint8",
         "indexed": false,
-        "internalType": "uint32"
+        "internalType": "enum UTXOGatewayStorage.ClientChainID"
       },
       {
         "name": "token",

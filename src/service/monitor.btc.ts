@@ -1,9 +1,9 @@
-import { btcConfig } from "../config/config";
-import { createLogger } from "../utils/logger";
-import { getAddressTxs, getBlockHeight, getTransactionStatus } from "../network/network";
-import { DBHelper } from "../utils/dbhelper";
-import { CrossChainTx } from "../types/crossChainTxTypes";
-import { BigNumber } from "bignumber.js";
+import {btcConfig} from "../config/config";
+import {createLogger} from "../utils/logger";
+import {getAddressTxs, getBlockHeight, getTransactionStatus} from "../network/network";
+import {DBHelper} from "../utils/dbhelper";
+import {ClientChain, CrossChainTx} from "../types/crossChainTxTypes";
+import {BigNumber} from "bignumber.js";
 
 /**
  * Service for monitoring Bitcoin transactions
@@ -311,8 +311,8 @@ class MonitorBtcSrv {
               txTag: txTag,
               txId: tx.txid,
               vout: vout,
-              fromChain: "BTC",
-              toChain: "EXO", // Assuming EXO is the destination chain
+              fromChain: ClientChain.BTC,
+              toChain: ClientChain.EXO, // Assuming EXO is the destination chain
               fromAddress: tx.vin[0].prevout.scriptpubkey_address,
               toAddress: rawOpReturnData, //exo address corresponding to btc address
               vaultAddress: btcConfig.VAULT_ADDRESS,

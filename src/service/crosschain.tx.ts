@@ -4,7 +4,7 @@ import { DBHelper } from "../utils/dbhelper";
 import { btcConfig, exoChainConfig } from "../config/config";
 import { SignatureExoSrv } from "./signature.exo";
 import { execBtcPrincipalTransaction, execBtcRewardTransaction } from "../cubist/transaction";
-import { CLIENT_BTC_CHAINID, CLIENT_DOGE_CHAINID, CrossChainTx, StakeMsg, Status } from "../types/crossChainTxTypes";
+import { ClientChain, ClientChainId, CrossChainTx, StakeMsg, Status } from "../types/crossChainTxTypes";
 import utxoGatewayABI from "../abi/utxogateway.json";
 
 /**
@@ -255,9 +255,9 @@ export class CrossChainTxSrv {
    * @returns {Promise<StakeMsg>} The interchain message
    */
   private async convertToInterchainMsg(tx: CrossChainTx): Promise<StakeMsg> {
-    const nonce = this.isDebug ? 1 : await this.getNonce(tx.fromAddress);
+    const nonce = this.isDebug ? 1 : await this.getNonce(tx.fromChain);
     return {
-      chainId: tx.fromChain === "BTC" ? CLIENT_BTC_CHAINID : CLIENT_DOGE_CHAINID,
+      chainId: ClientChainId[tx.fromChain],
       srcAddress: ethers.toUtf8Bytes(tx.fromAddress),
       exocoreAddress: tx.toAddress.toLowerCase(),
       operator: "",
@@ -269,16 +269,16 @@ export class CrossChainTxSrv {
   /**
    * Gets the nonce for a given address.
    * @private
-   * @param {string} address - The address to get the nonce for
+   * @param {ClientChain} clientChain - The clientChain to get the nonce for
    * @returns {Promise<number>} The nonce
    */
-  private async getNonce(address: string): Promise<number> {
+  private async getNonce(clientChain: ClientChain): Promise<number> {
     try {
-      const btcAddress = ethers.toUtf8Bytes(address);
-      const nonce = await this.exoContract.inboundBytesNonce(CLIENT_BTC_CHAINID, btcAddress);
-      return Number(nonce) + 1;
+      const cleintChainId = ClientChainId[clientChain];
+      const nonce = await this.exoContract.nextInboundNonce(cleintChainId);
+      return nonce;
     } catch (error) {
-      this.logger.error("Error getting nonce:", { address, error });
+      this.logger.error("Error getting nonce:", { clientChain, error });
       throw new Error("Failed to get nonce");
     }
   }
@@ -292,7 +292,7 @@ export class CrossChainTxSrv {
     this.logger.info("Processing deposit transaction:", { txTag: tx.txTag });
 
     try {
-      if (tx.fromChain === "BTC" && tx.toChain === "EXO") {
+      if (ClientChain[tx.fromChain] === "BTC" && ClientChain[tx.toChain] === "EXO") {
         await this.processBtcToExo(tx);
         await this.updateTransactionStatus(tx.txTag, Status.Processing, "deposit", "btc");
         this.logger.info("Deposit transaction is processing:", { txTag: tx.txTag });
@@ -399,11 +399,7 @@ export class CrossChainTxSrv {
       const witnessAddr = exoChainConfig.WITNESS_ADDRESS;
       const stakeMsg = await this.convertToInterchainMsg(tx);
       const signature = await this.signatureExoSrv.signMessageABI(stakeMsg);
-      return this.exoContract.interface.encodeFunctionData("submitProofForStakeMsg", [
-        witnessAddr,
-        stakeMsg,
-        signature,
-      ]);
+      return this.exoContract.interface.encodeFunctionData("processStakeMessage", [witnessAddr, stakeMsg, signature]);
     } catch (error) {
       this.logger.error("Error preparing deposit transaction data:", {
         message: error instanceof Error ? error.message : String(error),

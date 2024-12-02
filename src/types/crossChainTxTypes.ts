@@ -2,9 +2,17 @@
 
 import { ethers } from "ethers";
 
-// Chain ID constants
-export const CLIENT_BTC_CHAINID = 1;
-export const CLIENT_DOGE_CHAINID = 2;
+export enum ClientChain {
+  EXO="EXO",
+  BTC = "BTC",
+  DOGE = "DOGE",
+}
+
+export const ClientChainId: Record<ClientChain, number> = {
+  [ClientChain.EXO]: 0,
+  [ClientChain.BTC]: 1,
+  [ClientChain.DOGE]: 2,
+} as const;
 
 export interface StakeMsg {
   chainId: number; // ClientChainID
@@ -40,10 +48,10 @@ export interface CrossChainTx {
   vout?: number;
 
   /** Source chain */
-  fromChain: string;
+  fromChain: ClientChain;
 
   /** Destination chain */
-  toChain: string;
+  toChain: ClientChain;
 
   /** Source address */
   fromAddress: string;

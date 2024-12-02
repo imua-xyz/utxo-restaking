@@ -1,8 +1,8 @@
-import { CrossChainTxSrv } from "../../service/crosschain.tx";
-import { DBHelper } from "../../utils/dbhelper";
-import { ethers } from "ethers";
-import { SignatureExoSrv } from "../../service/signature.exo";
-import { Status, CrossChainTx } from "../../types/crossChainTxTypes";
+import {CrossChainTxSrv} from "../../service/crosschain.tx";
+import {DBHelper} from "../../utils/dbhelper";
+import {ethers} from "ethers";
+import {SignatureExoSrv} from "../../service/signature.exo";
+import {ClientChain, CrossChainTx, Status} from "../../types/crossChainTxTypes";
 
 // Mock dependencies
 jest.mock("ethers");
@@ -34,8 +34,8 @@ describe("CrossChainTxSrv", () => {
   const createMockTx = (overrides: Partial<CrossChainTx> = {}): CrossChainTx => ({
     txTag: "b2c4366e29da536bd1ca5ac1790ba1d3a5e706a2b5e2674dee2678a669432ffc-3",
     txId: "b2c4366e29da536bd1ca5ac1790ba1d3a5e706a2b5e2674dee2678a669432ffc",
-    fromChain: "BTC",
-    toChain: "EXO",
+    fromChain: ClientChain.BTC,
+    toChain: ClientChain.EXO,
     fromAddress: "tb1pdwf5ar0kxr2sdhxw28wqhjwzynzlkdrqlgx8ju3sr02hkldqmlfspm0mmh",
     toAddress: "tb1qqytgqkzvg48p700s46n57wfgaf04h7ca5m03qcschaawv9qqw2vsp67ku4",
     vaultAddress: "tb1qpgk5kcsyh5vem49n4dsw8r7x20s42w0p27p0km",
@@ -93,7 +93,7 @@ describe("CrossChainTxSrv", () => {
     });
 
     it("should handle unsupported chain combinations", async () => {
-      const mockTx = createMockTx({ fromChain: "EXO", toChain: "BTC" });
+      const mockTx = createMockTx({ fromChain: ClientChain.EXO, toChain: ClientChain.BTC });
 
       jest.spyOn(crossChainTxSrv as any, "updateTransactionStatus").mockResolvedValue(undefined);
 
