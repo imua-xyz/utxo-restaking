@@ -1,9 +1,9 @@
-import {btcConfig} from "../config/config";
-import {createLogger} from "../utils/logger";
-import {getAddressTxs, getBlockHeight, getTransactionStatus} from "../network/network";
-import {DBHelper} from "../utils/dbhelper";
-import {ClientChain, CrossChainTx} from "../types/crossChainTxTypes";
-import {BigNumber} from "bignumber.js";
+import { btcConfig } from "../config/config";
+import { createLogger } from "../utils/logger";
+import { getAddressTxs, getBlockHeight, getTransactionStatus } from "../network/network";
+import { DBHelper } from "../utils/dbhelper";
+import { ClientChain, CrossChainTx } from "../types/crossChainTxTypes";
+import { BigNumber } from "bignumber.js";
 
 /**
  * Service for monitoring Bitcoin transactions

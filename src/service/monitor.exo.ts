@@ -6,7 +6,7 @@ import { DBHelper } from "../utils/dbhelper";
 import { utf8BytesToString, convertToBigDecimal } from "../utils/utf8Utils";
 import { createLogger } from "../utils/logger";
 import { EventData, Status } from "../types/crossChainTxTypes";
-import exocoreBtcGatewayABI from "../abi/exocorebtcgateway.json";
+import utxoGatewayABI from "../abi/utxogateway.json";
 
 /**
  * Service for monitoring Exocore blockchain events
@@ -16,7 +16,7 @@ class MonitorExoSrv {
   private isMonitoringActive = true;
   private logger: ReturnType<typeof createLogger>;
   private readonly exoProvider: ethers.JsonRpcProvider | ethers.WebSocketProvider;
-  private exoContract: ethers.Contract;
+  private utxoContract: ethers.Contract;
 
   private readonly DEPOSIT_COMPLETED_EVENT = "DepositCompleted";
   private readonly WITHDRAW_PRINCIPAL_COMPLETED_EVENT = "WithdrawPrincipalCompleted";
@@ -48,7 +48,7 @@ class MonitorExoSrv {
     this.exoProvider = exoChainConfig.EXOCORE_RPC.startsWith("ws")
       ? new ethers.WebSocketProvider(exoChainConfig.EXOCORE_RPC)
       : new ethers.JsonRpcProvider(exoChainConfig.EXOCORE_RPC);
-    this.exoContract = new ethers.Contract(exoChainConfig.CONTRACT_ADDRESS, exocoreBtcGatewayABI, this.exoProvider);
+    this.utxoContract = new ethers.Contract(exoChainConfig.CONTRACT_ADDRESS, utxoGatewayABI, this.exoProvider);
   }
 
   /**
@@ -174,8 +174,8 @@ class MonitorExoSrv {
    * @private
    */
   private listenForEvent(eventName: string, handler: (...args: any[]) => void): void {
-    const filter = this.exoContract.filters[eventName]();
-    this.exoContract.on(filter, handler);
+    const filter = this.utxoContract.filters[eventName]();
+    this.utxoContract.on(filter, handler);
   }
 
   /**
@@ -513,7 +513,7 @@ class MonitorExoSrv {
       if (receipt && receipt.logs) {
         for (const log of receipt.logs) {
           if (log.address.toLowerCase() === exoChainConfig.CONTRACT_ADDRESS.toLowerCase()) {
-            const parsedLog = this.exoContract.interface.parseLog(log);
+            const parsedLog = this.utxoContract.interface.parseLog(log);
             if (parsedLog) {
               try {
                 await this.handleParsedLog(parsedLog, log.transactionHash, block.timestamp);
@@ -555,7 +555,7 @@ class MonitorExoSrv {
 
         // Query all events in parallel to improve performance
         const eventPromises = eventNames.map((eventName) =>
-          this.exoContract.queryFilter(eventName, fromBlock, currentBlock),
+          this.utxoContract.queryFilter(eventName, fromBlock, currentBlock),
         );
 
         // Wait for all event queries to complete
@@ -774,7 +774,7 @@ class MonitorExoSrv {
    * @private
    */
   private async handleParsedLog(parsedLog: ethers.LogDescription, txHash: string, txTime: number): Promise<void> {
-    const eventLog = this.convertToEventLog(parsedLog, this.exoContract.interface, txHash);
+    const eventLog = this.convertToEventLog(parsedLog, this.utxoContract.interface, txHash);
 
     // Call the function that requires an EventLog type parameter
     await this.processEvent(eventLog, txTime);

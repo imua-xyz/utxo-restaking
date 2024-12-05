@@ -18,7 +18,7 @@ import utxoGatewayABI from "../abi/utxogateway.json";
 export class CrossChainTxSrv {
   private logger: ReturnType<typeof createLogger>;
   private readonly exoProvider: ethers.JsonRpcProvider;
-  private exoContract: ethers.Contract;
+  private utxoContract: ethers.Contract;
   private signatureExoSrv: SignatureExoSrv;
   private timer: NodeJS.Timeout | null = null;
   private isMonitoringActive = true;
@@ -44,7 +44,7 @@ export class CrossChainTxSrv {
 
     // Initialize Exocore provider and contract
     this.exoProvider = new ethers.JsonRpcProvider(exoChainConfig.EXOCORE_RPC);
-    this.exoContract = new ethers.Contract(exoChainConfig.CONTRACT_ADDRESS, utxoGatewayABI, this.exoProvider);
+    this.utxoContract = new ethers.Contract(exoChainConfig.CONTRACT_ADDRESS, utxoGatewayABI, this.exoProvider);
     this.signatureExoSrv = new SignatureExoSrv(exoChainConfig.EXOCORE_RPC, true);
 
     this.setupSignalHandlers();
@@ -275,7 +275,7 @@ export class CrossChainTxSrv {
   private async getNonce(clientChain: ClientChain): Promise<number> {
     try {
       const cleintChainId = ClientChainId[clientChain];
-      const nonce = await this.exoContract.nextInboundNonce(cleintChainId);
+      const nonce = await this.utxoContract.nextInboundNonce(cleintChainId);
       return nonce;
     } catch (error) {
       this.logger.error("Error getting nonce:", { clientChain, error });
@@ -399,7 +399,7 @@ export class CrossChainTxSrv {
       const witnessAddr = exoChainConfig.WITNESS_ADDRESS;
       const stakeMsg = await this.convertToInterchainMsg(tx);
       const signature = await this.signatureExoSrv.signMessageABI(stakeMsg);
-      return this.exoContract.interface.encodeFunctionData("processStakeMessage", [witnessAddr, stakeMsg, signature]);
+      return this.utxoContract.interface.encodeFunctionData("processStakeMessage", [witnessAddr, stakeMsg, signature]);
     } catch (error) {
       this.logger.error("Error preparing deposit transaction data:", {
         message: error instanceof Error ? error.message : String(error),
@@ -422,7 +422,7 @@ export class CrossChainTxSrv {
       // 1. Prepare the transaction data
       const data = await this.prepareDepositTransactionData(tx);
       const fromAddress = this.signatureExoSrv.getLocalWallet()?.address;
-      const toAddress = this.exoContract.target;
+      const toAddress = this.utxoContract.target;
 
       // 2. Estimate gas
       const gasEstimate = await this.exoProvider.estimateGas({
@@ -628,10 +628,10 @@ export class CrossChainTxSrv {
           const requestId = ethers.zeroPadBytes(ethers.toUtf8Bytes(txId), 32);
 
           // Prepare the transaction data
-          const data = this.exoContract.interface.encodeFunctionData("processPegOut", [btcTxTag, requestId]);
+          const data = this.utxoContract.interface.encodeFunctionData("processPegOut", [btcTxTag, requestId]);
 
           const fromAddress = this.signatureExoSrv.getLocalWallet()?.address;
-          const toAddress = this.exoContract.target;
+          const toAddress = this.utxoContract.target;
 
           // Estimate gas
           const gasEstimate = await this.exoProvider.estimateGas({

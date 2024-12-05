@@ -3,7 +3,7 @@
 import { ethers } from "ethers";
 
 export enum ClientChain {
-  EXO="EXO",
+  EXO = "EXO",
   BTC = "BTC",
   DOGE = "DOGE",
 }
