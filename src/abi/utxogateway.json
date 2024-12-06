@@ -1199,7 +1199,7 @@
     "name": "AddressRegistered",
     "inputs": [
       {
-        "name": "chainId",
+        "name": "clientChainId",
         "type": "uint8",
         "indexed": true,
         "internalType": "enum UTXOGatewayStorage.ClientChainID"
@@ -1363,7 +1363,7 @@
     "name": "DepositCompleted",
     "inputs": [
       {
-        "name": "srcChainId",
+        "name": "clientChainId",
         "type": "uint8",
         "indexed": true,
         "internalType": "enum UTXOGatewayStorage.ClientChainID"
@@ -1589,7 +1589,7 @@
     "name": "StakeMsgExecuted",
     "inputs": [
       {
-        "name": "chainId",
+        "name": "clientChainId",
         "type": "uint8",
         "indexed": true,
         "internalType": "enum UTXOGatewayStorage.ClientChainID"
@@ -1728,7 +1728,7 @@
     "name": "WithdrawPrincipalCompleted",
     "inputs": [
       {
-        "name": "srcChainId",
+        "name": "clientChainId",
         "type": "uint8",
         "indexed": true,
         "internalType": "enum UTXOGatewayStorage.ClientChainID"
@@ -1771,7 +1771,7 @@
     "name": "WithdrawPrincipalRequested",
     "inputs": [
       {
-        "name": "srcChainId",
+        "name": "clientChainId",
         "type": "uint8",
         "indexed": true,
         "internalType": "enum UTXOGatewayStorage.ClientChainID"
@@ -1814,7 +1814,7 @@
     "name": "WithdrawRewardCompleted",
     "inputs": [
       {
-        "name": "srcChainId",
+        "name": "clientChainId",
         "type": "uint8",
         "indexed": true,
         "internalType": "enum UTXOGatewayStorage.ClientChainID"
@@ -1857,7 +1857,7 @@
     "name": "WithdrawRewardRequested",
     "inputs": [
       {
-        "name": "srcChainId",
+        "name": "clientChainId",
         "type": "uint8",
         "indexed": true,
         "internalType": "enum UTXOGatewayStorage.ClientChainID"

@@ -80,7 +80,7 @@ export interface CrossChainTx {
 
 // Define the structure for event data
 export interface EventData {
-  srcChainId: string;
+  clientChainId: string;
   // Token involved in the event
   token?: string;
 
