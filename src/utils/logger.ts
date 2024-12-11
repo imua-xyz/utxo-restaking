@@ -21,57 +21,34 @@ function createLogger({ serviceName, logDir = process.env.LOG_DIR || "logs", lev
   const logger = winston.createLogger({
     level: level, // Set the logging level
     levels: winston.config.npm.levels, // Use Winston's default logging levels
-    format:
-      process.env.NODE_ENV === "production"
-        ? winston.format.combine(
-            // Production environment: JSON format with timestamp
-            winston.format.timestamp({ format: "YYYY-MM-DD HH:mm:ss" }),
+    format: winston.format.combine(
+      winston.format.timestamp({ format: "YYYY-MM-DD HH:mm:ss" }), // Add timestamp
             winston.format.errors({ stack: true }), // Include stack traces for errors
             winston.format.json(), // Output logs in JSON format
-          )
-        : winston.format.combine(
-            // Development environment: Colorized and readable format
-            winston.format.colorize(), // Add colors to log levels
-            winston.format.timestamp({ format: "YYYY-MM-DD HH:mm:ss" }), // Add timestamp
-            winston.format.printf(({ timestamp, level, message, stack }) => {
-              return `${timestamp} [${level}]: ${stack || message}`; // Custom log format
-            }),
           ),
     defaultMeta: { service: serviceName }, // Add a default metadata field for the service name
     transports: [
-      // Rotate error logs daily
+      // Single log file for all logs, with daily rotation
       new winston.transports.DailyRotateFile({
         dirname: logDir, // Directory for log files
-        filename: `${serviceName}-%DATE%-error.log`, // File name with date pattern
+        filename: `${serviceName}-%DATE%.log`, // File name with date pattern
         datePattern: "YYYY-MM-DD", // Rotate logs daily
-        level: "error", // Only log errors
         maxSize: "20m", // Maximum size for a single log file (20 MB)
         maxFiles: "14d", // Retain logs for 14 days
       }),
-      // Rotate combined logs daily
-      new winston.transports.DailyRotateFile({
-        dirname: logDir,
-        filename: `${serviceName}-%DATE%-combined.log`,
-        datePattern: "YYYY-MM-DD",
-        maxSize: "20m",
-        maxFiles: "14d",
+
+      // Console transport for all environments (JSON format)
+      new winston.transports.Console({
+        format: winston.format.combine(
+          winston.format.timestamp({ format: "YYYY-MM-DD HH:mm:ss" }), // Add timestamp
+          winston.format.errors({ stack: true }), // Include stack traces for errors
+          winston.format.json(), // Output logs in JSON format
+        ),
       }),
     ],
   });
 
-  // Add console transport for development environment
-  if (process.env.NODE_ENV !== "production") {
-    logger.add(
-      new winston.transports.Console({
-        format: winston.format.combine(
-          winston.format.colorize(), // Add colors to log levels
-          winston.format.simple(), // Simple log format for console
-        ),
-      }),
-    );
-  }
-
-  // Handle uncaught exceptions and log them to a separate file
+  // Handle uncaught exceptions and log them to the same log file
   logger.exceptions.handle(
     new winston.transports.File({ filename: path.join(logDir, `${serviceName}-exceptions.log`) }),
   );
