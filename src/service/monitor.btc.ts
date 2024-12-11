@@ -30,8 +30,8 @@ class MonitorBtcSrv {
     private okInterval: number,
   ) {
     this.logger = createLogger({
-      serviceName: "MonitorBtcSrv",
-      logDir: "logs/btc-monitor",
+      serviceName: "btcsrv",
+      logDir: "logs/btcsrv",
       level: "info",
     });
     this.setupSignalHandlers();
@@ -225,7 +225,7 @@ class MonitorBtcSrv {
     if (updates.length === 0) return 0;
 
     const sql = `
-    UPDATE t_withdraw_btc_txs 
+    UPDATE t_withdraw_btc_txs
     SET status = CASE tx_id ${updates.map(() => "WHEN ? THEN ?").join(" ")} ELSE status END,
         tx_time = CASE tx_id ${updates.map(() => "WHEN ? THEN ?").join(" ")} ELSE tx_time END
     WHERE tx_id IN (${updates.map(() => "?").join(",")})

@@ -40,8 +40,8 @@ class MonitorExoSrv {
     private okInterval: number,
   ) {
     this.logger = createLogger({
-      serviceName: "MonitorExoSrv",
-      logDir: "logs/monitor",
+      serviceName: "exosrv",
+      logDir: "logs/exosrv",
       level: "debug",
     });
     this.setupSignalHandlers();

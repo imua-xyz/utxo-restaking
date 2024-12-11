@@ -1,0 +1,15 @@
+{
+    "explorer.excludeGitIgnore": false,
+    "explorerExclude.backup": {},
+    "files.exclude": {
+        "**/.git": false,
+        "**/.svn": true,
+        "**/.hg": true,
+        "**/CVS": true,
+        "**/.DS_Store": true,
+        "**/Thumbs.db": true,
+        "out": false,
+        "out/": false,
+        "dist": false
+    }
+}

@@ -37,8 +37,8 @@ export class CrossChainTxSrv {
   ) {
     // Initialize logger
     this.logger = createLogger({
-      serviceName: "CrossChainTxSrv",
-      logDir: "logs/cross-chain",
+      serviceName: "crosschain",
+      logDir: "logs/crosschain",
       level: "info",
     });
 
@@ -163,9 +163,9 @@ export class CrossChainTxSrv {
     try {
       // SQL query to select pending transactions sent to the vault address
       const sql = `
-      SELECT * 
-      FROM t_deposit_btc_txs 
-      WHERE status = ? 
+      SELECT *
+      FROM t_deposit_btc_txs
+      WHERE status = ?
       AND vault_address = ?
     `;
 
@@ -187,9 +187,9 @@ export class CrossChainTxSrv {
     try {
       // SQL query to select pending transactions sent from the vault address
       const sql = `
-      SELECT * 
-      FROM t_withdraw_exo_txs 
-      WHERE status = ? 
+      SELECT *
+      FROM t_withdraw_exo_txs
+      WHERE status = ?
       AND from_address = ?
     `;
 
