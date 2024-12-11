@@ -1,0 +1,19 @@
+{
+  "apps": [
+    {
+      "name": "monitor-btc",
+      "script": "dist/service/monitor.btc.js",
+      "watch": false
+    },
+    {
+      "name": "monitor-bridge",
+      "script": "dist/service/crosschain.tx.js",
+      "watch": false
+    },
+    {
+      "name": "monitor-exo",
+      "script": "dist/service/monitor.exo.js",
+      "watch": false
+    }
+  ]
+}
