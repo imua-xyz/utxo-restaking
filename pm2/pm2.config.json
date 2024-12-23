@@ -6,7 +6,7 @@
       "watch": false
     },
     {
-      "name": "brdigesrv",
+      "name": "crosschainsrv",
       "script": "dist/service/crosschain.tx.js",
       "watch": false
     },
