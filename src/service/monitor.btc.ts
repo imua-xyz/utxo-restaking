@@ -2,7 +2,7 @@ import { btcConfig } from "../config/config";
 import { createLogger } from "../utils/logger";
 import { getAddressTxs, getBlockHeight, getTransactionStatus } from "../network/network";
 import { DBHelper } from "../utils/dbhelper";
-import { CrossChainTx } from "../types/crossChainTxTypes";
+import { ClientChain, CrossChainTx } from "../types/crossChainTxTypes";
 import { BigNumber } from "bignumber.js";
 
 /**
@@ -30,8 +30,8 @@ class MonitorBtcSrv {
     private okInterval: number,
   ) {
     this.logger = createLogger({
-      serviceName: "MonitorBtcSrv",
-      logDir: "logs/btc-monitor",
+      serviceName: "btcsrv",
+      logDir: "logs/btcsrv",
       level: "info",
     });
     this.setupSignalHandlers();
@@ -225,7 +225,7 @@ class MonitorBtcSrv {
     if (updates.length === 0) return 0;
 
     const sql = `
-    UPDATE t_withdraw_btc_txs 
+    UPDATE t_withdraw_btc_txs
     SET status = CASE tx_id ${updates.map(() => "WHEN ? THEN ?").join(" ")} ELSE status END,
         tx_time = CASE tx_id ${updates.map(() => "WHEN ? THEN ?").join(" ")} ELSE tx_time END
     WHERE tx_id IN (${updates.map(() => "?").join(",")})
@@ -311,8 +311,8 @@ class MonitorBtcSrv {
               txTag: txTag,
               txId: tx.txid,
               vout: vout,
-              fromChain: "BTC",
-              toChain: "EXO", // Assuming EXO is the destination chain
+              fromChain: ClientChain.BTC,
+              toChain: ClientChain.EXO, // Assuming EXO is the destination chain
               fromAddress: tx.vin[0].prevout.scriptpubkey_address,
               toAddress: rawOpReturnData, //exo address corresponding to btc address
               vaultAddress: btcConfig.VAULT_ADDRESS,

@@ -34,6 +34,12 @@ export const exoChainConfig = {
     return getEnv("CONTRACT_ADDRESS")!.trim();
   },
   /**
+   * The witness address on the Exocore chain.
+   */
+  get WITNESS_ADDRESS() {
+    return getEnv("WITNESS_ADDRESS")!.trim();
+  },
+  /**
    * The private key for the wallet on the Exocore chain.
    */
   get WALLET_PRIV_KEY() {

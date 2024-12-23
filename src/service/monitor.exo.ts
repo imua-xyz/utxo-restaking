@@ -5,8 +5,8 @@ import { btcConfig, exoChainConfig } from "../config/config";
 import { DBHelper } from "../utils/dbhelper";
 import { utf8BytesToString, convertToBigDecimal } from "../utils/utf8Utils";
 import { createLogger } from "../utils/logger";
-import { EventData, Status } from "../types/crossChainTxTypes";
-import exocoreBtcGatewayABI from "../abi/exocorebtcgateway.json";
+import { ClientChain, EventData, Status } from "../types/crossChainTxTypes";
+import utxoGatewayABI from "../abi/utxogateway.json";
 
 /**
  * Service for monitoring Exocore blockchain events
@@ -16,7 +16,7 @@ class MonitorExoSrv {
   private isMonitoringActive = true;
   private logger: ReturnType<typeof createLogger>;
   private readonly exoProvider: ethers.JsonRpcProvider | ethers.WebSocketProvider;
-  private exoContract: ethers.Contract;
+  private utxoContract: ethers.Contract;
 
   private readonly DEPOSIT_COMPLETED_EVENT = "DepositCompleted";
   private readonly WITHDRAW_PRINCIPAL_COMPLETED_EVENT = "WithdrawPrincipalCompleted";
@@ -40,15 +40,15 @@ class MonitorExoSrv {
     private okInterval: number,
   ) {
     this.logger = createLogger({
-      serviceName: "MonitorExoSrv",
-      logDir: "logs/monitor",
+      serviceName: "exosrv",
+      logDir: "logs/exosrv",
       level: "debug",
     });
     this.setupSignalHandlers();
     this.exoProvider = exoChainConfig.EXOCORE_RPC.startsWith("ws")
       ? new ethers.WebSocketProvider(exoChainConfig.EXOCORE_RPC)
       : new ethers.JsonRpcProvider(exoChainConfig.EXOCORE_RPC);
-    this.exoContract = new ethers.Contract(exoChainConfig.CONTRACT_ADDRESS, exocoreBtcGatewayABI, this.exoProvider);
+    this.utxoContract = new ethers.Contract(exoChainConfig.CONTRACT_ADDRESS, utxoGatewayABI, this.exoProvider);
   }
 
   /**
@@ -167,6 +167,7 @@ class MonitorExoSrv {
     this.listenForEvent(this.TRANSACTION_EXPIRED_EVENT, this.handleTransactionExpiredEvent.bind(this));
     this.listenForEvent(this.PROOF_SUBMITTED_EVENT, this.handleProofSubmittedEvent.bind(this));
   }
+
   /**
    * Listen for a specific event
    * @param {string} eventName - The name of the event to listen for
@@ -174,8 +175,8 @@ class MonitorExoSrv {
    * @private
    */
   private listenForEvent(eventName: string, handler: (...args: any[]) => void): void {
-    const filter = this.exoContract.filters[eventName]();
-    this.exoContract.on(filter, handler);
+    const filter = this.utxoContract.filters[eventName]();
+    this.utxoContract.on(filter, handler);
   }
 
   /**
@@ -189,20 +190,20 @@ class MonitorExoSrv {
     switch (eventType) {
       case this.DEPOSIT_COMPLETED_EVENT:
         return {
+          clientChainId: args.clientChainId,
           btcTxTag: utf8BytesToString(args.btcTxTag),
           depositorExoAddr: ethers.getAddress(args.depositorExoAddr.slice(0, 42)),
-          token: args.token,
-          depositorBtcAddr: utf8BytesToString(args.depositorBtcAddr),
+          depositorClientChainAddr: utf8BytesToString(args.depositorBtcAddr),
           amount: args.amount.toString(),
           updatedBalance: args.updatedBalance.toString(),
         };
       case this.WITHDRAW_PRINCIPAL_COMPLETED_EVENT:
       case this.WITHDRAW_PRINCIPAL_REQUESTED_EVENT:
         return {
+          clientChainId: args.clientChainId,
           requestId: args.requestId.toString(),
           withdrawerExoAddr: args.withdrawerExoAddr,
-          token: args.token,
-          withdrawerBtcAddr: utf8BytesToString(args.withdrawerBtcAddr),
+          withdrawerClientChainAddr: utf8BytesToString(args.withdrawerClientChainAddr),
           amount: convertToBigDecimal(args.amount),
           updatedBalance: convertToBigDecimal(args.updatedBalance),
           txId: args.txId,
@@ -211,10 +212,10 @@ class MonitorExoSrv {
       case this.WITHDRAW_REWARD_REQUESTED_EVENT:
       case this.WITHDRAW_REWARD_COMPLETED_EVENT:
         return {
+          clientChainId: args.clientChainId,
           requestId: args.requestId,
           withdrawerExoAddr: args.withdrawerExoAddr,
-          token: args.token,
-          withdrawerBtcAddr: utf8BytesToString(args.withdrawerBtcAddr),
+          withdrawerClientChainAddr: utf8BytesToString(args.withdrawerClientChainAddr),
           amount: convertToBigDecimal(args.amount),
           updatedBalance: convertToBigDecimal(args.updatedBalance),
           txId: args.txId,
@@ -229,15 +230,16 @@ class MonitorExoSrv {
         return null; // Ignore unknown event types
     }
   }
+
   /**
    * Handle DepositCompleted event
    * @param {...any} args - Event arguments
    * @private
    */
   private async handleDepositCompletedEvent(...args: any[]) {
-    const [btcTxTag, depositorExoAddr, token, depositorBtcAddr, amount, updatedBalance] = args;
+    const [clientChainId, btcTxTag, depositorExoAddr, depositorBtcAddr, amount, updatedBalance] = args;
     const eventData = this.parseEventData(
-      { btcTxTag, depositorExoAddr, token, depositorBtcAddr, amount, updatedBalance },
+      { clientChainId, btcTxTag, depositorExoAddr, depositorBtcAddr, amount, updatedBalance },
       this.DEPOSIT_COMPLETED_EVENT,
     );
     if (!eventData) return; // Ignore unknown event types
@@ -257,9 +259,9 @@ class MonitorExoSrv {
    * @private
    */
   private async handleWithdrawPrincipalCompletedEvent(...args: any[]) {
-    const [requestId, withdrawerExoAddr, token, withdrawerBtcAddr, amount, updatedBalance] = args;
+    const [clientChainId, requestId, withdrawerExoAddr, withdrawerClientChainAddr, amount, updatedBalance] = args;
     const eventData = this.parseEventData(
-      { requestId, withdrawerExoAddr, token, withdrawerBtcAddr, amount, updatedBalance },
+      { clientChainId, requestId, withdrawerExoAddr, withdrawerClientChainAddr, amount, updatedBalance },
       this.WITHDRAW_PRINCIPAL_COMPLETED_EVENT,
     );
     if (!eventData) return; // Ignore unknown event types
@@ -279,10 +281,10 @@ class MonitorExoSrv {
    * @private
    */
   private async handleWithdrawRewardCompletedEvent(...args: any[]) {
-    const [requestId, withdrawerExoAddr, token, withdrawerBtcAddr, amount, updatedBalance] = args;
+    const [clientChainId, requestId, withdrawerExoAddr, withdrawerClientChainAddr, amount, updatedBalance] = args;
 
     const eventData = this.parseEventData(
-      { requestId, withdrawerExoAddr, token, withdrawerBtcAddr, amount, updatedBalance },
+      { clientChainId, requestId, withdrawerExoAddr, withdrawerClientChainAddr, amount, updatedBalance },
       this.WITHDRAW_REWARD_COMPLETED_EVENT,
     );
     if (!eventData) return; // Ignore unknown event types
@@ -304,22 +306,35 @@ class MonitorExoSrv {
    */
   private async handleWithdrawPrincipalRequestedEvent(...args: any[]): Promise<void> {
     // Handle logic for WithdrawPrincipalRequestedEvent
-    const [requestId, withdrawerExoAddr, token, withdrawerBtcAddr, amount, updatedBalance, txId, txTime] = args;
+    const [
+      clientChainId,
+      requestId,
+      withdrawerExoAddr,
+      withdrawerClientChainAddr,
+      amount,
+      updatedBalance,
+      txId,
+      txTime,
+    ] = args;
 
     const eventData = this.parseEventData(
-      { requestId, withdrawerExoAddr, token, withdrawerBtcAddr, amount, updatedBalance, txId, txTime },
+      { clientChainId, requestId, withdrawerExoAddr, withdrawerClientChainAddr, amount, updatedBalance, txId, txTime },
       this.WITHDRAW_PRINCIPAL_REQUESTED_EVENT,
     );
     if (!eventData) return; // Ignore unknown event types
     this.logger.info(`${this.WITHDRAW_PRINCIPAL_REQUESTED_EVENT} event detected:`, eventData);
 
     try {
-      await this.insertWithdrawalTxs(eventData, "principal");
+      // Check if transaction has been processed using client chain ID
+      const isProcessed = await this.isTransactionProcessed(requestId, clientChainId);
+
+      // Set status based on processing state
+      const status = isProcessed ? Status.Success : Status.Pending;
+      await this.insertWithdrawalTxs(eventData, "principal", status);
       this.logger.info("Principal withdrawal request initiated:", eventData);
     } catch (error) {
       this.logger.error("Error processing principal withdrawal request event:", error);
     }
-    this.logger.info("Handling WithdrawPrincipalRequestedEvent", args);
   }
 
   /**
@@ -330,16 +345,30 @@ class MonitorExoSrv {
    */
   private async handleWithdrawRewardRequestedEvent(...args: any[]): Promise<void> {
     // Handle logic for WithdrawRewardRequestedEvent
-    const [requestId, withdrawerExoAddr, token, withdrawerBtcAddr, amount, updatedBalance, txId, txTime] = args;
+    const [
+      clientChainId,
+      requestId,
+      withdrawerExoAddr,
+      withdrawerClientChainAddr,
+      amount,
+      updatedBalance,
+      txId,
+      txTime,
+    ] = args;
     const eventData = this.parseEventData(
-      { requestId, withdrawerExoAddr, token, withdrawerBtcAddr, amount, updatedBalance, txId, txTime },
+      { clientChainId, requestId, withdrawerExoAddr, withdrawerClientChainAddr, amount, updatedBalance, txId, txTime },
       this.WITHDRAW_REWARD_REQUESTED_EVENT,
     );
     if (!eventData) return; // Ignore unknown event types
     this.logger.info(`${this.WITHDRAW_REWARD_REQUESTED_EVENT} event detected:`, eventData);
 
     try {
-      await this.insertWithdrawalTxs(eventData, "reward");
+      // Check if transaction has been processed using client chain ID
+      const isProcessed = await this.isTransactionProcessed(requestId, clientChainId);
+
+      // Set status based on processing state
+      const status = isProcessed ? Status.Success : Status.Pending;
+      await this.insertWithdrawalTxs(eventData, "reward", status);
       this.logger.info("Reward withdrawal request initiated:", eventData);
     } catch (error) {
       this.logger.error("Error processing reward withdrawal request event:", error);
@@ -511,7 +540,7 @@ class MonitorExoSrv {
       if (receipt && receipt.logs) {
         for (const log of receipt.logs) {
           if (log.address.toLowerCase() === exoChainConfig.CONTRACT_ADDRESS.toLowerCase()) {
-            const parsedLog = this.exoContract.interface.parseLog(log);
+            const parsedLog = this.utxoContract.interface.parseLog(log);
             if (parsedLog) {
               try {
                 await this.handleParsedLog(parsedLog, log.transactionHash, block.timestamp);
@@ -553,7 +582,7 @@ class MonitorExoSrv {
 
         // Query all events in parallel to improve performance
         const eventPromises = eventNames.map((eventName) =>
-          this.exoContract.queryFilter(eventName, fromBlock, currentBlock),
+          this.utxoContract.queryFilter(eventName, fromBlock, currentBlock),
         );
 
         // Wait for all event queries to complete
@@ -669,41 +698,94 @@ class MonitorExoSrv {
    * Insert a new withdrawal transaction
    * @param {EventData} eventData - Object containing transaction details
    * @param {"principal" | "reward"} type - The type of withdrawal
+   * @param {Status} status - The status of the transaction
    * @returns {Promise<void>}
    * @private
    */
-  private async insertWithdrawalTxs(eventData: EventData, type: "principal" | "reward"): Promise<void> {
+  private async insertWithdrawalTxs(eventData: EventData, type: "principal" | "reward", status: Status): Promise<void> {
     try {
+      // Insert transaction record with provided status
       const insertResult = await DBHelper.queryMysql(
         "INSERT INTO t_withdraw_exo_txs (tx_tag, tx_id, from_chain, to_chain, from_address, to_address, amount, fee, tx_time, type, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         [
           eventData.requestId,
           eventData.txId,
-          "EXO",
-          "BTC",
+          ClientChain.EXO,
+          ClientChain.BTC,
           btcConfig.VAULT_ADDRESS,
-          eventData.withdrawerBtcAddr,
+          eventData.withdrawerClientChainAddr,
           eventData.amount,
           0,
           new Date(Number(eventData.txTime) * 1000),
           type,
-          "pending",
+          status,
         ],
       );
+
+      // Log successful insertion
       this.logger.info(`Successfully inserted ${type} withdrawal transaction`, {
         requestId: eventData.requestId,
         txId: eventData.txId,
         type: type,
+        status: status,
         insertId: insertResult.insertId,
         affectedRows: insertResult.affectedRows,
       });
     } catch (error) {
+      // Log error if insertion fails
       this.logger.error(`Error inserting ${type} withdrawal transaction`, {
         requestId: eventData.requestId,
         txId: eventData.txId,
         type: type,
+        status: status,
         error: error,
       });
+    }
+  }
+
+  /**
+   * Gets the outboundNonce for a given client chain ID
+   * @private
+   * @param {number} clientChainId - The client chain ID to get the outboundNonce for
+   * @returns {Promise<number>} The current outboundNonce
+   * @throws {Error} If the nonce retrieval fails
+   */
+  private async getOutboundNonce(clientChainId: number): Promise<number> {
+    try {
+      const nonce = await this.utxoContract.outboundNonce(clientChainId);
+      return nonce;
+    } catch (error) {
+      this.logger.error("Error getting outbound nonce:", {
+        clientChainId,
+        error,
+      });
+      throw new Error("Failed to get outbound nonce");
+    }
+  }
+
+  /**
+   * Checks if an EXO transaction has been processed by comparing nonces
+   * @private
+   * @param {string} requestId - The transaction request ID to check
+   * @param {number} clientChainId - The destination client chain ID
+   * @returns {Promise<boolean>} True if transaction has been processed
+   */
+  private async isTransactionProcessed(requestId: string, clientChainId: number): Promise<boolean> {
+    try {
+      // Get current nonce and convert both values to BigInt for comparison
+      const currentNonce = await this.getOutboundNonce(clientChainId);
+      const currentNonceBigInt = BigInt(currentNonce);
+      const requestIdBigInt = BigInt(requestId);
+
+      // Transaction is processed if current nonce is >= requestId
+      return currentNonceBigInt >= requestIdBigInt;
+    } catch (error) {
+      this.logger.error("Error checking transaction status:", {
+        requestId,
+        clientChainId,
+        error,
+      });
+      return false;
     }
   }
 
@@ -718,16 +800,16 @@ class MonitorExoSrv {
     try {
       const result = await DBHelper.queryMysql(
         "UPDATE t_withdraw_exo_txs SET status = ?, updated_at = NOW() WHERE withdrawer = ? AND type = ?",
-        [Status.Processing, eventData.withdrawerBtcAddr, type],
+        [Status.Processing, eventData.withdrawerClientChainAddr, type],
       );
       this.logger.info(`Successfully updated ${type} withdrawal status`, {
-        withdrawerBtcAddr: eventData.withdrawerBtcAddr,
+        withdrawerClientChainAddr: eventData.withdrawerClientChainAddr,
         type: type,
         affectedRows: result.affectedRows,
       });
     } catch (error) {
       this.logger.error(`Error updating ${type} withdrawal status`, {
-        withdrawerBtcAddr: eventData.withdrawerBtcAddr,
+        withdrawerClientChainAddr: eventData.withdrawerClientChainAddr,
         type: type,
         error: error,
       });
@@ -772,7 +854,7 @@ class MonitorExoSrv {
    * @private
    */
   private async handleParsedLog(parsedLog: ethers.LogDescription, txHash: string, txTime: number): Promise<void> {
-    const eventLog = this.convertToEventLog(parsedLog, this.exoContract.interface, txHash);
+    const eventLog = this.convertToEventLog(parsedLog, this.utxoContract.interface, txHash);
 
     // Call the function that requires an EventLog type parameter
     await this.processEvent(eventLog, txTime);
@@ -825,8 +907,8 @@ class MonitorExoSrv {
 const monitorService = new MonitorExoSrv(300, 60000, 3000);
 monitorService.start().catch((error) => {
   const logger = createLogger({
-    serviceName: "MonitorExoSrv",
-    logDir: "logs/monitor",
+    serviceName: "exosrv",
+    logDir: "logs/exosrv",
     level: "error",
   });
   logger.error("Fatal error in Exocore Monitor Service:", { error });

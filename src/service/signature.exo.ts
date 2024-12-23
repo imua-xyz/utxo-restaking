@@ -1,7 +1,7 @@
 import superagent from "superagent";
 import { TransactionRequest, Wallet, ethers } from "ethers";
 import { exoChainConfig } from "../config/config";
-import { InterchainMsg, InterchainMsgSchema } from "../types/crossChainTxTypes";
+import { StakeMsg, StakeMsgSchema } from "../types/crossChainTxTypes";
 
 export class SignatureExoSrv {
   private readonly apiUrl: string;
@@ -93,21 +93,21 @@ export class SignatureExoSrv {
   }
 
   /**
-   * Signs an InterchainMsg using ABI encoding and the local wallet.
-   * @param {InterchainMsg} msg - The interchain message to be signed.
+   * Signs an StakeMsg using ABI encoding and the local wallet.
+   * @param {StakeMsg} msg - The interchain message to be signed.
    * @returns {Promise<string>} A promise that resolves to the signature as a hexadecimal string.
    * @throws {Error} If the local wallet is not initialized.
    */
-  async signMessageABI(msg: InterchainMsg): Promise<string> {
+  async signMessageABI(msg: StakeMsg): Promise<string> {
     if (!this.localWallet) {
       throw new Error("Local wallet is not initialized");
     }
 
     const abiCoder = new ethers.AbiCoder();
     const encodedMessage = abiCoder.encode(
-      InterchainMsgSchema.map((field) => field.type),
-      InterchainMsgSchema.map((field) => {
-        const value = msg[field.name as keyof InterchainMsg];
+      StakeMsgSchema.map((field) => field.type),
+      StakeMsgSchema.map((field) => {
+        const value = msg[field.name as keyof StakeMsg];
         if (field.type === "bytes") {
           return value instanceof Uint8Array ? value : ethers.toUtf8Bytes(value as string);
         }

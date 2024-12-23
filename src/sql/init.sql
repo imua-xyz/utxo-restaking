@@ -88,7 +88,7 @@ CREATE TABLE `t_withdraw_btc_txs` (
     `tx_id` VARCHAR(255) NOT NULL,
     `tx_time` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     `status` ENUM('pending', 'processing','success', 'failed') NOT NULL,
-    `type` ENUM('undefined','pricipal', 'reward') NOT NULL,
+    `type` ENUM('undefined','principal', 'reward') NOT NULL,
     `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     UNIQUE KEY `idx_tx_tag` (`tx_tag`),

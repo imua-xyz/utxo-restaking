@@ -2,32 +2,36 @@
 
 import { ethers } from "ethers";
 
-// Chain ID constants
-export const CLIENT_BTC_CHAINID = 111;
-export const EXOCORE_CHAINID = 2;
-
-export interface InterchainMsg {
-  srcChainID: number;
-  dstChainID: number;
-  srcAddress: Uint8Array | string;
-  dstAddress: Uint8Array | string;
-  token: string;
-  amount: ethers.BigNumberish;
-  nonce: number;
-  txTag: Uint8Array | string;
-  payload: Uint8Array | string;
+export enum ClientChain {
+  EXO = "EXO",
+  BTC = "BTC",
+  DOGE = "DOGE",
 }
 
-export const InterchainMsgSchema = [
-  { name: "srcChainID", type: "uint32" },
-  { name: "dstChainID", type: "uint32" },
-  { name: "srcAddress", type: "bytes" },
-  { name: "dstAddress", type: "bytes" },
-  { name: "token", type: "address" },
+export const ClientChainId: Record<ClientChain, number> = {
+  [ClientChain.EXO]: 0,
+  [ClientChain.BTC]: 1,
+  [ClientChain.DOGE]: 2,
+} as const;
+
+export interface StakeMsg {
+  clientChainId: number; // ClientChainID
+  clientAddress: Uint8Array | string; // The address of the depositor on the source chain
+  exocoreAddress: string; // The address of the depositor on the Exocore chain
+  operator: string; // The operator to delegate to, would only deposit to exocore address if operator is empty
+  amount: ethers.BigNumberish; // Deposit amount
+  nonce: number;
+  txTag: Uint8Array | string; // Lowercase(txid-vout)
+}
+
+export const StakeMsgSchema = [
+  { name: "clientChainId", type: "uint8" },
+  { name: "clientAddress", type: "bytes" },
+  { name: "exocoreAddress", type: "address" },
+  { name: "operator", type: "string" },
   { name: "amount", type: "uint256" },
   { name: "nonce", type: "uint64" },
   { name: "txTag", type: "bytes" },
-  { name: "payload", type: "bytes" },
 ] as const;
 
 /**
@@ -44,10 +48,10 @@ export interface CrossChainTx {
   vout?: number;
 
   /** Source chain */
-  fromChain: string;
+  fromChain: ClientChain;
 
   /** Destination chain */
-  toChain: string;
+  toChain: ClientChain;
 
   /** Source address */
   fromAddress: string;
@@ -76,8 +80,9 @@ export interface CrossChainTx {
 
 // Define the structure for event data
 export interface EventData {
+  clientChainId: string;
   // Token involved in the event
-  token: string;
+  token?: string;
 
   // Amount of tokens involved in the event
   amount: string;
@@ -92,13 +97,13 @@ export interface EventData {
   btcTxTag?: string;
 
   // Optional: Btc address of the depositor
-  depositorBtcAddr?: string;
+  depositorClientChainAddr?: string;
 
   // Optional: Exocore address of the depositor
   depositorExoAddr?: string;
 
   // Optional: Btc address of the withdrawer
-  withdrawerBtcAddr?: string;
+  withdrawerClientChainAddr?: string;
 
   // Optional: Exocore address of the withdrawer
   withdrawerExoAddr?: string;

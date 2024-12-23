@@ -2,14 +2,14 @@ name: Deploy to Amazon ECS
 
 on:
   push:
-    branches: [ "main" ]
+    branches: ["main"]
 
 env:
   # Configure these environment variables for your AWS and ECS setup
-  AWS_REGION: us-west-1        # The AWS region where your ECS cluster is located
-  ECS_SERVICE: my-service      # The name of your ECS service
-  ECS_CLUSTER: my-cluster      # The name of your ECS cluster
-  ECS_TASK_DEFINITION: .aws/task-definition.json  # Path to your ECS task definition file
+  AWS_REGION: us-west-1 # The AWS region where your ECS cluster is located
+  ECS_SERVICE: my-service # The name of your ECS service
+  ECS_CLUSTER: my-cluster # The name of your ECS cluster
+  ECS_TASK_DEFINITION: .aws/task-definition.json # Path to your ECS task definition file
   CONTAINER_NAME: my-container # The name of the container in your task definition
 
 permissions:
@@ -41,7 +41,7 @@ jobs:
         with:
           task-definition: ${{ env.ECS_TASK_DEFINITION }}
           container-name: ${{ env.CONTAINER_NAME }}
-          image: ${{ secrets.CONTAINER_IMAGE }}  # Use a pre-defined image from GitHub secrets
+          image: ${{ secrets.CONTAINER_IMAGE }} # Use a pre-defined image from GitHub secrets
 
       # 4: Deploy the updated task definition to ECS
       - name: Deploy to Amazon ECS
@@ -50,4 +50,4 @@ jobs:
           task-definition: ${{ steps.task-def.outputs.task-definition }}
           service: ${{ env.ECS_SERVICE }}
           cluster: ${{ env.ECS_CLUSTER }}
-          wait-for-service-stability: true  # Ensures the deployment is stable before completing
+          wait-for-service-stability: true # Ensures the deployment is stable before completing
