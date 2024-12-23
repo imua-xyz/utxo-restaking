@@ -5,7 +5,7 @@ import { btcConfig, exoChainConfig } from "../config/config";
 import { DBHelper } from "../utils/dbhelper";
 import { utf8BytesToString, convertToBigDecimal } from "../utils/utf8Utils";
 import { createLogger } from "../utils/logger";
-import { EventData, Status } from "../types/crossChainTxTypes";
+import {ClientChain, EventData, Status} from "../types/crossChainTxTypes";
 import utxoGatewayABI from "../abi/utxogateway.json";
 
 /**
@@ -697,8 +697,8 @@ class MonitorExoSrv {
         [
           eventData.requestId,
           eventData.txId,
-          "EXO",
-          "BTC",
+          ClientChain.EXO,
+          ClientChain.BTC,
           btcConfig.VAULT_ADDRESS,
           eventData.withdrawerClientChainAddr,
           eventData.amount,
@@ -843,8 +843,8 @@ class MonitorExoSrv {
 const monitorService = new MonitorExoSrv(300, 60000, 3000);
 monitorService.start().catch((error) => {
   const logger = createLogger({
-    serviceName: "MonitorExoSrv",
-    logDir: "logs/monitor",
+    serviceName: "exosrv",
+    logDir: "logs/exosrv",
     level: "error",
   });
   logger.error("Fatal error in Exocore Monitor Service:", { error });
