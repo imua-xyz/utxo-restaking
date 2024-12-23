@@ -5,7 +5,7 @@ import { btcConfig, exoChainConfig } from "../config/config";
 import { DBHelper } from "../utils/dbhelper";
 import { utf8BytesToString, convertToBigDecimal } from "../utils/utf8Utils";
 import { createLogger } from "../utils/logger";
-import {ClientChain, EventData, Status} from "../types/crossChainTxTypes";
+import { ClientChain, EventData, Status } from "../types/crossChainTxTypes";
 import utxoGatewayABI from "../abi/utxogateway.json";
 
 /**
@@ -167,6 +167,7 @@ class MonitorExoSrv {
     this.listenForEvent(this.TRANSACTION_EXPIRED_EVENT, this.handleTransactionExpiredEvent.bind(this));
     this.listenForEvent(this.PROOF_SUBMITTED_EVENT, this.handleProofSubmittedEvent.bind(this));
   }
+
   /**
    * Listen for a specific event
    * @param {string} eventName - The name of the event to listen for
@@ -229,6 +230,7 @@ class MonitorExoSrv {
         return null; // Ignore unknown event types
     }
   }
+
   /**
    * Handle DepositCompleted event
    * @param {...any} args - Event arguments
@@ -323,12 +325,16 @@ class MonitorExoSrv {
     this.logger.info(`${this.WITHDRAW_PRINCIPAL_REQUESTED_EVENT} event detected:`, eventData);
 
     try {
-      await this.insertWithdrawalTxs(eventData, "principal");
+      // Check if transaction has been processed using client chain ID
+      const isProcessed = await this.isTransactionProcessed(requestId, clientChainId);
+
+      // Set status based on processing state
+      const status = isProcessed ? Status.Success : Status.Pending;
+      await this.insertWithdrawalTxs(eventData, "principal", status);
       this.logger.info("Principal withdrawal request initiated:", eventData);
     } catch (error) {
       this.logger.error("Error processing principal withdrawal request event:", error);
     }
-    this.logger.info("Handling WithdrawPrincipalRequestedEvent", args);
   }
 
   /**
@@ -357,7 +363,12 @@ class MonitorExoSrv {
     this.logger.info(`${this.WITHDRAW_REWARD_REQUESTED_EVENT} event detected:`, eventData);
 
     try {
-      await this.insertWithdrawalTxs(eventData, "reward");
+      // Check if transaction has been processed using client chain ID
+      const isProcessed = await this.isTransactionProcessed(requestId, clientChainId);
+
+      // Set status based on processing state
+      const status = isProcessed ? Status.Success : Status.Pending;
+      await this.insertWithdrawalTxs(eventData, "reward", status);
       this.logger.info("Reward withdrawal request initiated:", eventData);
     } catch (error) {
       this.logger.error("Error processing reward withdrawal request event:", error);
@@ -687,11 +698,13 @@ class MonitorExoSrv {
    * Insert a new withdrawal transaction
    * @param {EventData} eventData - Object containing transaction details
    * @param {"principal" | "reward"} type - The type of withdrawal
+   * @param {Status} status - The status of the transaction
    * @returns {Promise<void>}
    * @private
    */
-  private async insertWithdrawalTxs(eventData: EventData, type: "principal" | "reward"): Promise<void> {
+  private async insertWithdrawalTxs(eventData: EventData, type: "principal" | "reward", status: Status): Promise<void> {
     try {
+      // Insert transaction record with provided status
       const insertResult = await DBHelper.queryMysql(
         "INSERT INTO t_withdraw_exo_txs (tx_tag, tx_id, from_chain, to_chain, from_address, to_address, amount, fee, tx_time, type, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         [
@@ -705,23 +718,74 @@ class MonitorExoSrv {
           0,
           new Date(Number(eventData.txTime) * 1000),
           type,
-          "pending",
+          status,
         ],
       );
+
+      // Log successful insertion
       this.logger.info(`Successfully inserted ${type} withdrawal transaction`, {
         requestId: eventData.requestId,
         txId: eventData.txId,
         type: type,
+        status: status,
         insertId: insertResult.insertId,
         affectedRows: insertResult.affectedRows,
       });
     } catch (error) {
+      // Log error if insertion fails
       this.logger.error(`Error inserting ${type} withdrawal transaction`, {
         requestId: eventData.requestId,
         txId: eventData.txId,
         type: type,
+        status: status,
         error: error,
       });
+    }
+  }
+
+  /**
+   * Gets the outboundNonce for a given client chain ID
+   * @private
+   * @param {number} clientChainId - The client chain ID to get the outboundNonce for
+   * @returns {Promise<number>} The current outboundNonce
+   * @throws {Error} If the nonce retrieval fails
+   */
+  private async getOutboundNonce(clientChainId: number): Promise<number> {
+    try {
+      const nonce = await this.utxoContract.outboundNonce(clientChainId);
+      return nonce;
+    } catch (error) {
+      this.logger.error("Error getting outbound nonce:", {
+        clientChainId,
+        error,
+      });
+      throw new Error("Failed to get outbound nonce");
+    }
+  }
+
+  /**
+   * Checks if an EXO transaction has been processed by comparing nonces
+   * @private
+   * @param {string} requestId - The transaction request ID to check
+   * @param {number} clientChainId - The destination client chain ID
+   * @returns {Promise<boolean>} True if transaction has been processed
+   */
+  private async isTransactionProcessed(requestId: string, clientChainId: number): Promise<boolean> {
+    try {
+      // Get current nonce and convert both values to BigInt for comparison
+      const currentNonce = await this.getOutboundNonce(clientChainId);
+      const currentNonceBigInt = BigInt(currentNonce);
+      const requestIdBigInt = BigInt(requestId);
+
+      // Transaction is processed if current nonce is >= requestId
+      return currentNonceBigInt >= requestIdBigInt;
+    } catch (error) {
+      this.logger.error("Error checking transaction status:", {
+        requestId,
+        clientChainId,
+        error,
+      });
+      return false;
     }
   }
 

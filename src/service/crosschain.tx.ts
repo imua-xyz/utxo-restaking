@@ -255,7 +255,7 @@ export class CrossChainTxSrv {
    * @returns {Promise<StakeMsg>} The interchain message
    */
   private async convertToInterchainMsg(tx: CrossChainTx): Promise<StakeMsg> {
-    const nonce = this.isDebug ? 1 : await this.getNonce(tx.fromChain);
+    const nonce = this.isDebug ? 1 : await this.getNextInboundNonce(tx.fromChain);
     return {
       clientChainId: ClientChainId[tx.fromChain],
       clientAddress: ethers.toUtf8Bytes(tx.fromAddress),
@@ -267,19 +267,19 @@ export class CrossChainTxSrv {
     };
   }
   /**
-   * Gets the nonce for a given address.
+   * Gets the nextInboundNonce for a given address.
    * @private
-   * @param {ClientChain} clientChain - The clientChain to get the nonce for
-   * @returns {Promise<number>} The nonce
+   * @param {ClientChain} clientChain - The clientChain to get the nextInboundNonce for
+   * @returns {Promise<number>} The nextInboundNonce
    */
-  private async getNonce(clientChain: ClientChain): Promise<number> {
+  private async getNextInboundNonce(clientChain: ClientChain): Promise<number> {
     try {
       const cleintChainId = ClientChainId[clientChain];
       const nonce = await this.utxoContract.nextInboundNonce(cleintChainId);
       return nonce;
     } catch (error) {
-      this.logger.error("Error getting nonce:", { clientChain, error });
-      throw new Error("Failed to get nonce");
+      this.logger.error("Error getting nextInboundNonce:", { clientChain, error });
+      throw new Error("Failed to get nextInboundNonce");
     }
   }
 
@@ -292,7 +292,7 @@ export class CrossChainTxSrv {
     this.logger.info("Processing deposit transaction:", { txTag: tx.txTag });
 
     try {
-      if (ClientChain[tx.fromChain] === "BTC" && ClientChain[tx.toChain] === "EXO") {
+      if (ClientChain[tx.fromChain] === ClientChain.BTC && ClientChain[tx.toChain] === ClientChain.EXO) {
         await this.processBtcToExo(tx);
         await this.updateTransactionStatus(tx.txTag, Status.Processing, "deposit", "btc");
         this.logger.info("Deposit transaction is processing:", { txTag: tx.txTag });
@@ -305,6 +305,33 @@ export class CrossChainTxSrv {
       // await this.updateTransactionStatus(tx.txTag, Status.Failed, "deposit", "btc");
     }
   }
+  /**
+   * Gets the outboundNonce for a given client chain.
+   * @private
+   * @param {ClientChain} clientChain - The clientChain to get the outboundNonce for
+   * @returns {Promise<number>} The current outboundNonce
+   * @throws {Error} If the nonce retrieval fails
+   */
+  private async getOutboundNonce(clientChain: ClientChain): Promise<number> {
+    try {
+      // Convert client chain enum to ID
+      const clientChainId = ClientChainId[clientChain];
+
+      // Call the contract method to get the nonce
+      const nonce = await this.utxoContract.outboundNonce(clientChainId);
+
+      return nonce;
+    } catch (error) {
+      // Log the error with context
+      this.logger.error("Error getting outbound nonce:", {
+        clientChain,
+        error,
+      });
+
+      // Throw a wrapped error
+      throw new Error("Failed to get outbound nonce");
+    }
+  }
 
   /**
    * Processes a single withdraw transaction.
@@ -315,7 +342,7 @@ export class CrossChainTxSrv {
     this.logger.info("Processing withdraw transaction:", { txTag: tx.txTag });
 
     try {
-      if (tx.fromChain === "EXO" && tx.toChain === "BTC") {
+      if (tx.fromChain === ClientChain.EXO && tx.toChain === ClientChain.BTC) {
         await this.processExoToBtc(tx);
         await this.updateTransactionStatus(tx.txTag, Status.Processing, "withdraw", "exo");
         this.logger.info("Withdraw transaction is processing:", { txTag: tx.txTag });
@@ -377,15 +404,26 @@ export class CrossChainTxSrv {
   }
 
   /**
-   * Verifies an EXO transaction.
+   * Verifies an EXO withdraw transaction is processed or not.
    * @private
    * @param {CrossChainTx} tx - The transaction to verify
    * @returns {Promise<boolean>} Whether the transaction is verified
    */
   private async verifyExoTransaction(tx: CrossChainTx): Promise<boolean> {
     this.logger.info("Verifying EXO transaction:", { txTag: tx.txTag });
-    // Implement actual EXO verification logic here
-    return true;
+    try {
+      // Convert current outbound nonce to BigInt
+      const currentOutBoundNonce = await this.getOutboundNonce(tx.toChain);
+      const currentNonceBigInt = BigInt(currentOutBoundNonce);
+
+      // Convert txTag to BigInt
+      const txTagBigInt = BigInt(tx.txTag);
+
+      return currentNonceBigInt < txTagBigInt;
+    } catch (error) {
+      this.logger.error("Error comparing nonces:", { error });
+      return false;
+    }
   }
 
   /**
@@ -485,7 +523,7 @@ export class CrossChainTxSrv {
    * @throws {Error} If there's an error during the transaction process.
    */
   private async sendBtcTransaction(tx: CrossChainTx): Promise<void> {
-    this.logger.info("Sending BTC transaction:", { txTag: tx.txTag });
+    this.logger.info("Sending BTC withdrawl transaction:", { txTag: tx.txTag });
     try {
       const btcTxId = await this.executeBtcTransaction(tx);
       await this.storeBtcTransaction(tx.txTag, btcTxId, "withdraw");

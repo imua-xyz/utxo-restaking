@@ -23,9 +23,9 @@ function createLogger({ serviceName, logDir = process.env.LOG_DIR || "logs", lev
     levels: winston.config.npm.levels, // Use Winston's default logging levels
     format: winston.format.combine(
       winston.format.timestamp({ format: "YYYY-MM-DD HH:mm:ss" }), // Add timestamp
-            winston.format.errors({ stack: true }), // Include stack traces for errors
-            winston.format.json(), // Output logs in JSON format
-          ),
+      winston.format.errors({ stack: true }), // Include stack traces for errors
+      winston.format.json(), // Output logs in JSON format
+    ),
     defaultMeta: { service: serviceName }, // Add a default metadata field for the service name
     transports: [
       // Single log file for all logs, with daily rotation
