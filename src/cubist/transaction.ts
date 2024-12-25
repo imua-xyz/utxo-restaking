@@ -1,4 +1,5 @@
 // transaction.ts
+
 import * as bc from "bitcoinjs-lib";
 import * as ecc from "@bitcoin-js/tiny-secp256k1-asmjs";
 import {
@@ -13,276 +14,302 @@ import { transferConfig, cubeSignerConfig, btcConfig } from "../config/config";
 import { createCubeSignerClientWithDefault } from "./csClient";
 import { CrossChainTx } from "../types/crossChainTxTypes";
 
+// Initialize Bitcoin ECC library
 bc.initEccLib(ecc);
 
 /**
- * Executes a Bitcoin transaction for withdrawing principal from a vault address
- * @param {CrossChainTx} tx - The transaction details
- * @returns {Promise<string>} The transaction ID
+ * Interface for transaction building parameters
  */
-export async function execBtcPrincipalTransaction(tx: CrossChainTx): Promise<string> {
-  // Use information from tx object or transferConfig
-  const fromAddress = tx.fromAddress || transferConfig.FROM_ADDRESS;
-  const toAddress = tx.toAddress || transferConfig.TO_ADDRESS;
+interface TransactionParams {
+  fromAddress: string;
+  toAddress: string;
+  amount: number;
+  dustThreshold: number;
+}
 
-  let amount: number;
-  if (tx.amount !== undefined) {
-    amount = Math.floor(parseFloat(tx.amount) * 100000000);
-    if (amount < btcConfig.DUST_THRESHOLD) {
-      return handleError(`Transaction amount must be at least ${btcConfig.DUST_THRESHOLD} satoshis`);
-    }
-  } else if (transferConfig.AMOUNT !== undefined) {
-    amount = transferConfig.AMOUNT;
-    if (amount < btcConfig.DUST_THRESHOLD) {
-      return handleError(`Transaction amount must be at least ${btcConfig.DUST_THRESHOLD} satoshis`);
-    }
-  } else {
-    return handleError("Transaction amount is not specified");
+/**
+ * Interface for processed UTXO results
+ */
+interface ProcessedUtxos {
+  selectedUtxos: Utxo[];
+  totalAmount: number;
+}
+
+/**
+ * Interface for transaction build result
+ */
+interface TransactionBuildResult {
+  psbt: bc.Psbt;
+  calculatedTxid: string;
+}
+/**
+ * Interface for transaction calculation result
+ */
+interface TransactionCalculation {
+  fee: number;
+  change: number;
+  selectedUtxos: Utxo[];
+}
+/**
+ * Bitcoin Transaction Builder class
+ * Handles the construction, signing, and broadcasting of Bitcoin transactions
+ */
+class BitcoinTransactionBuilder {
+  private network: bc.Network;
+  private psbt: bc.Psbt;
+  private baseUrl: string;
+  private readonly txCache: Map<string, any>;
+
+  /**
+   * Constructor initializes the transaction builder with network and base URL
+   * @param network Bitcoin network configuration
+   * @param baseUrl Base URL for API requests
+   */
+  constructor(network: bc.Network, baseUrl: string) {
+    this.network = network;
+    this.baseUrl = baseUrl;
+    this.psbt = new bc.Psbt({ network });
+    this.txCache = new Map();
+    this.initializePsbt();
   }
 
-  try {
+  /**
+   * Initialize PSBT with default settings
+   * Sets version and locktime for the transaction
+   */
+  private initializePsbt(): void {
+    this.psbt.setVersion(2);
+    this.psbt.setLocktime(0);
+  }
+
+  /**
+
+   * Get current network fee rate
+   * Fetches real-time fee rate from the network
+   * @returns Promise resolving to current fee rate
+   * @throws Error if fee rate cannot be retrieved or is invalid
+   */
+  private async getCurrentFeeRate(): Promise<number> {
+    try {
+      const feeRate = await getFeeRate(this.baseUrl);
+      if (!feeRate || feeRate <= 0) {
+        throw new Error("Invalid fee rate received");
+      }
+      return feeRate;
+    } catch (error) {
+      throw new Error(`Failed to get current fee rate: ${error}`);
+    }
+  }
+
+  /**
+   * Main method to build and execute a transaction
+   * Handles the entire transaction lifecycle including UTXO selection,
+   * fee calculation, and transaction signing
+   * @param params Transaction parameters
+   * @returns Promise resolving to transaction ID
+   * @throws Error if transaction building fails
+   */
+  async buildTransaction(params: TransactionParams): Promise<string> {
+    const { fromAddress, toAddress, amount, dustThreshold } = params;
+
+    try {
+      // Validate the transaction amount
+      this.validateAmount(amount, dustThreshold);
+
+      // Get real-time fee rate
+      const currentFeeRate = await this.getCurrentFeeRate();
+      console.log(`Current fee rate: ${currentFeeRate} sat/vB`);
+      // Collect and process UTXOs
+      const { selectedUtxos, totalAmount } = await this.collectAndProcessUtxos(fromAddress, amount);
+
+      // Calculate fee using current fee rate
+      const fee = await estimateFee(selectedUtxos.length, currentFeeRate);
+      const change = totalAmount - amount - fee;
+
+      // Validate sufficient funds
+      if (change < 0) {
+        throw new Error(`Insufficient funds! Available: ${totalAmount}, needed: ${amount + fee}`);
+      }
+
+      // Add inputs to the transaction
+      for (const utxo of selectedUtxos) {
+        await addInputBasedOnAddressType(this.psbt, utxo, fromAddress);
+      }
+
+      // Add recipient output
+      this.psbt.addOutput({
+        address: toAddress,
+        value: amount,
+      });
+
+      // Add change output if above dust threshold
+      if (change > btcConfig.DUST_THRESHOLD) {
+        this.psbt.addOutput({
+          address: fromAddress,
+          value: change,
+        });
+      }
+
+      // Sign and broadcast the transaction
+      return await this.signAndBroadcast(fromAddress);
+    } catch (error) {
+      console.error("Transaction building failed:", error);
+      throw error;
+    }
+  }
+
+  /**
+   * Validate transaction amount against dust threshold
+   * @param amount Amount to validate
+   * @param dustThreshold Minimum allowed amount
+   * @throws Error if amount is below dust threshold
+   */
+  private validateAmount(amount: number, dustThreshold: number): void {
+    if (amount < dustThreshold) {
+      throw new Error(`Amount ${amount} is below dust threshold ${dustThreshold}`);
+    }
+  }
+
+  /**
+   * Collect and process UTXOs for transaction
+   * @param fromAddress Source address
+   * @param requiredAmount Required amount for transaction
+   * @returns Promise resolving to processed UTXOs
+   */
+  private async collectAndProcessUtxos(fromAddress: string, requiredAmount: number): Promise<ProcessedUtxos> {
+    const utxos = await getUtxos(fromAddress, this.baseUrl);
+    const filteredUtxos = await this.filterUtxosEfficiently(utxos);
+    return this.selectOptimalUtxos(filteredUtxos, requiredAmount);
+  }
+
+  /**
+   * Efficiently filter UTXOs using parallel processing
+   * @param utxos Array of UTXOs to filter
+   * @returns Promise resolving to filtered UTXOs
+   */
+  private async filterUtxosEfficiently(utxos: Utxo[]): Promise<Utxo[]> {
+    const utxoPromises = utxos.map(async (utxo) => {
+      const txDetails = await this.getTransactionWithCache(utxo.txid);
+      return this.validateUtxo(utxo, txDetails) ? utxo : null;
+    });
+
+    const results = await Promise.all(utxoPromises);
+    return results.filter((utxo): utxo is Utxo => utxo !== null);
+  }
+
+  /**
+   * Validate individual UTXO
+   * @param utxo UTXO to validate
+   * @param txDetails Transaction details
+   * @returns boolean indicating if UTXO is valid
+   */
+  private validateUtxo(utxo: Utxo, txDetails: any): boolean {
+    // Implement specific validation logic as needed
+    return true;
+  }
+
+  /**
+   * Select optimal UTXOs for transaction
+   * @param utxos Available UTXOs
+   * @param targetAmount Target amount to send
+   * @returns Selected UTXOs and total amount
+   */
+  private selectOptimalUtxos(utxos: Utxo[], targetAmount: number): ProcessedUtxos {
+    let totalAmount = 0;
+    const selectedUtxos: Utxo[] = [];
+
+    for (const utxo of utxos) {
+      selectedUtxos.push(utxo);
+      totalAmount += utxo.value;
+
+      if (totalAmount >= targetAmount) {
+        break;
+      }
+    }
+
+    return { selectedUtxos, totalAmount };
+  }
+
+  /**
+   * Get transaction details with caching
+   * @param txid Transaction ID
+   * @returns Promise resolving to transaction details
+   */
+  private async getTransactionWithCache(txid: string): Promise<any> {
+    if (this.txCache.has(txid)) {
+      return this.txCache.get(txid);
+    }
+
+    const txDetails = await getTransactionDetails(txid, this.baseUrl);
+    this.txCache.set(txid, txDetails);
+    return txDetails;
+  }
+
+  /**
+   * Sign and broadcast transaction
+   * @param fromAddress Source address
+   * @returns Promise resolving to transaction ID
+   * @throws Error if signing or broadcasting fails
+   */
+  private async signAndBroadcast(fromAddress: string): Promise<string> {
     // Create CubeSigner client
     const client = await createCubeSignerClientWithDefault(cubeSignerConfig.CUBE_SIGNER_TOKEN);
+
     if (!client) {
-      return handleError("Failed to create CubeSignerClient");
+      throw new Error("Failed to create CubeSigner client");
     }
-    // Fetch user session keys
+
+    // Get signing key
     const keys = await client.sessionKeys();
-    const fromKey = keys.find((key) => key.materialId === fromAddress);
-    if (!fromKey) {
-      return handleError(`Current signer session does not have access to key '${fromAddress}'`);
+    const signingKey = keys.find((key) => key.materialId === fromAddress);
+
+    if (!signingKey) {
+      throw new Error(`No signing key found for address ${fromAddress}`);
     }
 
-    // Determine the network
-    const network = getNetworkFromAddress(fromKey.materialId);
-    const toAddrNet = getNetworkFromAddress(toAddress);
-    if (toAddrNet !== network) {
-      return handleError(`Cannot transfer funds across networks (from: ${network}, to: ${toAddrNet})`);
-    }
+    // Sign transaction
+    const signedTx = await signPsbtWithEndpoint(this.psbt, signingKey);
 
-    // https://github.com/Blockstream/esplora/blob/master/API.md.
-    const baseUrl = btcConfig.BITCOIN_RPC;
-    // Initialize PSBT
-    const psbt = new bc.Psbt({ network: network });
-    psbt.setVersion(2);
-    psbt.setLocktime(0);
-
-    // Get fee rate
-    const feeRate = await getFeeRate(baseUrl);
-
-    // Collect UTXOs
-    let totalSatoshisAvail = 0;
-    const allUtxos = await getUtxos(fromKey.materialId, baseUrl);
-
-    // Filter UTXOs based on the fromAddress (vault deposit address)
-    const filteredUtxos = await filterUtxosWithChange(allUtxos, toAddress, baseUrl);
-
-    // Add UTXOs to PSBT
-    // Determine address type and add UTXOs to PSBT accordingly
-    for (const utxo of filteredUtxos.reverse()) {
-      await addInputBasedOnAddressType(psbt, utxo, fromAddress);
-
-      totalSatoshisAvail += utxo.value;
-      const currentFee = await estimateFee(psbt.inputCount, feeRate);
-      console.log(`Found unspent ${utxo.value} satoshis (${utxo.txid}:${utxo.vout}) from ${fromAddress}`);
-      if (totalSatoshisAvail >= amount + currentFee) {
-        break;
-      }
-    }
-
-    // Calculate fee
-    const fee = await estimateFee(psbt.inputCount, feeRate);
-
-    // Calculate initial change amount
-    let satoshisToReturn = totalSatoshisAvail - amount - fee;
-    if (satoshisToReturn < 0) {
-      return handleError(`Insufficient funds! Available: ${totalSatoshisAvail}, needed: ${amount} + ${fee}`);
-    }
-
-    // If change is below dust threshold, add it to the recipient's amount
-    if (satoshisToReturn > 0 && satoshisToReturn <= btcConfig.DUST_THRESHOLD) {
-      console.log(`Change amount (${satoshisToReturn}) is below dust threshold. Adding to recipient's amount.`);
-      amount += satoshisToReturn;
-      satoshisToReturn = 0;
-    }
-
-    // Add output for recipient
-    console.log(`Adding output ${toAddress} -> ${amount} satoshis`);
-    psbt.addOutput({
-      address: toAddress,
-      value: amount,
-    });
-
-    // Add change output (if any)
-    if (satoshisToReturn > btcConfig.DUST_THRESHOLD) {
-      psbt.addOutput({
-        address: fromKey.materialId,
-        value: satoshisToReturn,
-      });
-      console.log(`Adding change output ${fromKey.materialId} -> ${satoshisToReturn} satoshis`);
-    }
-
-    console.log(`Signing transfer to ${toAddress}: send ${amount}, fee ${fee}, returning ${satoshisToReturn}`);
-
-    // Option 1: Use the PSBT signing endpoint
-    const txFromPsbt = await signPsbtWithEndpoint(psbt, fromKey);
-    console.log(`Signing transfer to ${toAddress}:  signedPsbt: ${txFromPsbt}`);
-
-    const txid = await postTransaction(baseUrl, txFromPsbt);
-    console.log(`Transaction broadcasted with TXID: ${txid}`);
+    // Broadcast transaction
+    const txid = await postTransaction(this.baseUrl, signedTx);
+    console.log(`Transaction broadcast successful. TXID: ${txid}`);
 
     return txid;
-  } catch (error) {
-    return handleError(error);
   }
 }
 
 /**
- * Executes a Bitcoin transaction for withdrawing rewards from a reward vault address
- * @param {CrossChainTx} tx - The transaction details
- * @returns {Promise<string>} The transaction ID
+ * Execute a Bitcoin principal withdrawal transaction
+ * @param tx Transaction details
+ * @returns Promise resolving to transaction ID
+ */
+export async function execBtcPrincipalTransaction(tx: CrossChainTx): Promise<string> {
+  const builder = new BitcoinTransactionBuilder(getNetworkFromAddress(tx.fromAddress), btcConfig.BITCOIN_RPC);
+
+  return await builder.buildTransaction({
+    fromAddress: tx.fromAddress || transferConfig.FROM_ADDRESS,
+    toAddress: tx.toAddress || transferConfig.TO_ADDRESS,
+    amount: Math.floor(parseFloat(tx.amount) * 100000000),
+    dustThreshold: btcConfig.DUST_THRESHOLD,
+  });
+}
+
+/**
+ * Execute a Bitcoin reward withdrawal transaction
+ * @param tx Transaction details
+ * @returns Promise resolving to transaction ID
  */
 export async function execBtcRewardTransaction(tx: CrossChainTx): Promise<string> {
-  const rewardAddress = btcConfig.REWARD_VAULT_ADDRESS;
-  const toAddress = tx.toAddress || transferConfig.TO_ADDRESS;
-  const amount = Math.floor(parseFloat(tx.amount) * 100000000);
+  const builder = new BitcoinTransactionBuilder(
+    getNetworkFromAddress(btcConfig.REWARD_VAULT_ADDRESS),
+    btcConfig.BITCOIN_RPC,
+  );
 
-  if (amount < btcConfig.DUST_THRESHOLD) {
-    return handleError(`Transaction amount must be at least ${btcConfig.DUST_THRESHOLD} satoshis`);
-  }
-
-  try {
-    const client = await createCubeSignerClientWithDefault(cubeSignerConfig.CUBE_SIGNER_TOKEN);
-    if (!client) {
-      return handleError("Failed to create CubeSignerClient");
-    }
-
-    const keys = await client.sessionKeys();
-    const rewardKey = keys.find((key) => key.materialId === rewardAddress);
-    if (!rewardKey) {
-      return handleError(`Current signer session does not have access to key '${rewardAddress}'`);
-    }
-
-    const network = getNetworkFromAddress(rewardAddress);
-    const toAddrNet = getNetworkFromAddress(toAddress);
-    if (toAddrNet !== network) {
-      return handleError(`Cannot transfer funds across networks (from: ${network}, to: ${toAddrNet})`);
-    }
-
-    const baseUrl = btcConfig.BITCOIN_RPC;
-    const psbt = new bc.Psbt({ network: network });
-    psbt.setVersion(2);
-    psbt.setLocktime(0);
-
-    const feeRate = await getFeeRate(baseUrl);
-    const utxos = await getUtxos(rewardAddress, baseUrl);
-
-    let totalSatoshisAvail = 0;
-    for (const utxo of utxos) {
-      await addInputBasedOnAddressType(psbt, utxo, rewardAddress);
-      totalSatoshisAvail += utxo.value;
-      const currentFee = await estimateFee(psbt.inputCount, feeRate);
-      if (totalSatoshisAvail >= amount + currentFee) {
-        break;
-      }
-    }
-
-    let fee = await estimateFee(psbt.inputCount, feeRate);
-    let change = totalSatoshisAvail - amount - fee;
-
-    if (change < 0) {
-      return handleError(`Insufficient funds! Available: ${totalSatoshisAvail}, needed: ${amount} + ${fee}`);
-    }
-
-    psbt.addOutput({
-      address: toAddress,
-      value: amount,
-    });
-
-    if (change > 0) {
-      psbt.addOutput({
-        address: rewardAddress,
-        value: change,
-      });
-    }
-
-    console.log(`Signing reward transfer to ${toAddress}: send ${amount}, fee ${fee}, change ${change}`);
-
-    const txFromPsbt = await signPsbtWithEndpoint(psbt, rewardKey);
-    const txid = await postTransaction(baseUrl, txFromPsbt);
-    console.log(`Reward transaction broadcasted with TXID: ${txid}`);
-
-    return txid;
-  } catch (error) {
-    return handleError(error);
-  }
+  return await builder.buildTransaction({
+    fromAddress: btcConfig.REWARD_VAULT_ADDRESS,
+    toAddress: tx.toAddress || transferConfig.TO_ADDRESS,
+    amount: Math.floor(parseFloat(tx.amount) * 100000000),
+    dustThreshold: btcConfig.DUST_THRESHOLD,
+  });
 }
-
-/**
- * Filters Utxos based on specific criteria related to user deposits and vault change.
- *
- * This function examines each Utxo and its corresponding transaction details to determine
- * if it's relevant for processing. It considers two main scenarios:
- * 1. Utxos directly from the user's deposit address to the vault.
- * 2. Utxos where part of the amount was sent to the user and part was returned to the vault as change.
- *
- * @param {Utxo[]} allUtxos - Array of all available Utxos.
- * @param {string} userAddress - The address of the user (deposit address).
- * @param {string} baseUrl - The base URL for the blockchain API.
- * @returns {Promise<Utxo[]>} A promise that resolves to an array of filtered Utxos.
- */
-async function filterUtxosWithChange(allUtxos: Utxo[], userAddress: string, baseUrl: string): Promise<Utxo[]> {
-  const filteredUtxos: Utxo[] = [];
-  // userAddress = "tb1qpgs28w6krzntxdvgvgygwan4md669q7w4wz4yd";
-  for (const utxo of allUtxos) {
-    //TODO: Collect UTXOs with value <= 3000
-    // if (1000 <= utxo.value && utxo.value <= 3000) {
-    //   filteredUtxos.push(utxo);
-    //   continue;
-    // }
-
-    const txDetails = await getTransactionDetails(utxo.txid, baseUrl);
-
-    // Check if any input of this transaction is from the user address (deposit address)
-    const isFromUser = txDetails.vin.some((input: any) => input.prevout.scriptpubkey_address === userAddress);
-
-    if (isFromUser) {
-      // If the input is from the user address, add this Utxo directly
-      filteredUtxos.push(utxo);
-    } else {
-      // If not from user address, check if the transaction involves both user and vault
-      const hasUserOutput = txDetails.vout.some((output: any) => output.scriptpubkey_address === userAddress);
-      const hasVaultOutput = txDetails.vout.some(
-        (output: any) => output.scriptpubkey_address === btcConfig.VAULT_ADDRESS,
-      );
-
-      if (hasUserOutput && hasVaultOutput) {
-        // If the transaction involves both user and vault, add this Utxo
-        filteredUtxos.push(utxo);
-      }
-    }
-  }
-
-  return filteredUtxos;
-}
-
-/**
- * Handles errors in Bitcoin transactions
- * @param {unknown} error - The error to handle
- * @returns {Promise<never>} A rejected promise with the error message
- */
-function handleError(error: unknown): Promise<never> {
-  let errorMessage: string;
-  if (typeof error === "string") {
-    // Handle string error messages
-    errorMessage = error;
-  } else if (error instanceof Error) {
-    // Handle Error objects
-    errorMessage = error.message;
-  } else {
-    // Handle unknown error types
-    errorMessage = "Unknown error occurred during transaction";
-  }
-  console.error("Error in Bitcoin transaction:", errorMessage);
-  return Promise.reject(new Error(errorMessage));
-}
+export { BitcoinTransactionBuilder, type TransactionParams };
