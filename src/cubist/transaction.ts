@@ -49,6 +49,7 @@ interface TransactionCalculation {
   fee: number;
   change: number;
   selectedUtxos: Utxo[];
+  totalAmount: number;
 }
 /**
  * Bitcoin Transaction Builder class
@@ -116,20 +117,8 @@ class BitcoinTransactionBuilder {
       // Validate the transaction amount
       this.validateAmount(amount, dustThreshold);
 
-      // Get real-time fee rate
-      const currentFeeRate = await this.getCurrentFeeRate();
-      console.log(`Current fee rate: ${currentFeeRate} sat/vB`);
-      // Collect and process UTXOs
-      const { selectedUtxos, totalAmount } = await this.collectAndProcessUtxos(fromAddress, amount);
-
-      // Calculate fee using current fee rate
-      const fee = await estimateFee(selectedUtxos.length, currentFeeRate);
-      const change = totalAmount - amount - fee;
-
-      // Validate sufficient funds
-      if (change < 0) {
-        throw new Error(`Insufficient funds! Available: ${totalAmount}, needed: ${amount + fee}`);
-      }
+      // Calculate transaction parameters
+      const { fee, change, selectedUtxos } = await this.calculateTransactionParameters(params);
 
       // Add inputs to the transaction
       for (const utxo of selectedUtxos) {
@@ -154,6 +143,100 @@ class BitcoinTransactionBuilder {
       return await this.signAndBroadcast(fromAddress);
     } catch (error) {
       console.error("Transaction building failed:", error);
+      throw error;
+    }
+  }
+  /**
+   * Calculate transaction parameters without building PSBT
+   * @param params Transaction parameters
+   * @returns Promise resolving to transaction calculation details
+   */
+  private async calculateTransactionParameters(params: TransactionParams): Promise<TransactionCalculation> {
+    const { fromAddress, amount } = params;
+    const currentFeeRate = await this.getCurrentFeeRate();
+    const { selectedUtxos, totalAmount } = await this.collectAndProcessUtxos(fromAddress, amount);
+    const fee = await estimateFee(selectedUtxos.length, currentFeeRate);
+    const change = totalAmount - amount - fee;
+    return {
+      fee,
+      change,
+      selectedUtxos,
+      totalAmount,
+    };
+  }
+  /**
+   * Pre-calculate transaction ID without signing
+   * @param params Transaction parameters
+   * @returns Promise resolving to calculated transaction ID and PSBT
+   */
+  public async preCalculateTxid(params: TransactionParams): Promise<TransactionBuildResult> {
+    const { fromAddress, toAddress, amount, dustThreshold } = params;
+    try {
+      // Validate amount
+      this.validateAmount(amount, dustThreshold);
+      // Calculate transaction parameters
+      const { fee, change, selectedUtxos, totalAmount } = await this.calculateTransactionParameters(params);
+      if (change < 0) {
+        throw new Error(`Insufficient funds! Available: ${totalAmount}, needed: ${amount + fee}`);
+      }
+      // Create new Transaction for TXID calculation
+      // For Native SegWit addresses, the calculated txid will match the final broadcasted txid
+      // because the witness data is segregated and doesn't affect txid calculation
+      const tx = new bc.Transaction();
+      tx.version = 2; // Set transaction version
+      // Add inputs (previous transaction outputs)
+      // Note: txid needs to be reversed due to Bitcoin's internal byte order
+      for (const utxo of selectedUtxos) {
+        tx.addInput(Buffer.from(utxo.txid, "hex").reverse(), utxo.vout);
+      }
+      // Add recipient output with address script and amount
+      tx.addOutput(bc.address.toOutputScript(toAddress, this.network), amount);
+      // Add change output if above dust threshold
+      // This prevents creating outputs with economically insignificant amounts
+      if (change > btcConfig.DUST_THRESHOLD) {
+        tx.addOutput(bc.address.toOutputScript(fromAddress, this.network), change);
+      }
+      // Calculate txid
+      // For SegWit transactions, this will be identical to the final transaction ID
+      // as witness data is not included in the txid calculation
+      const calculatedTxid = tx.getId();
+      // Create PSBT (Partially Signed Bitcoin Transaction) for the actual transaction
+      // This will be used for signing the transaction later
+      const calculationPsbt = new bc.Psbt({ network: this.network });
+      calculationPsbt.setVersion(2);
+      calculationPsbt.setLocktime(0);
+      // Add inputs to PSBT with witness UTXO information
+      // This is required for signing SegWit transactions
+      for (const utxo of selectedUtxos) {
+        calculationPsbt.addInput({
+          hash: utxo.txid,
+          index: utxo.vout,
+          witnessUtxo: {
+            script: bc.address.toOutputScript(fromAddress, this.network),
+            value: utxo.value,
+          },
+        });
+      }
+      // Add outputs to PSBT
+      // These must match the outputs in the transaction above
+      calculationPsbt.addOutput({
+        address: toAddress,
+        value: amount,
+      });
+      // Add change output to PSBT if above dust threshold
+      if (change > btcConfig.DUST_THRESHOLD) {
+        calculationPsbt.addOutput({
+          address: fromAddress,
+          value: change,
+        });
+      }
+
+      return {
+        psbt: calculationPsbt,
+        calculatedTxid,
+      };
+    } catch (error) {
+      console.error("Pre-calculation failed:", error);
       throw error;
     }
   }
@@ -278,6 +361,21 @@ class BitcoinTransactionBuilder {
   }
 }
 
+/**
+ * Calculate Bitcoin transaction ID without signing or broadcasting
+ * @param tx Transaction details
+ * @returns Promise resolving to calculated transaction ID
+ */
+export async function calculateBtcTransactionId(tx: CrossChainTx): Promise<string> {
+  const builder = new BitcoinTransactionBuilder(getNetworkFromAddress(tx.fromAddress), btcConfig.BITCOIN_RPC);
+  const { calculatedTxid } = await builder.preCalculateTxid({
+    fromAddress: tx.fromAddress || transferConfig.FROM_ADDRESS,
+    toAddress: tx.toAddress || transferConfig.TO_ADDRESS,
+    amount: Math.floor(parseFloat(tx.amount) * 100000000),
+    dustThreshold: btcConfig.DUST_THRESHOLD,
+  });
+  return calculatedTxid;
+}
 /**
  * Execute a Bitcoin principal withdrawal transaction
  * @param tx Transaction details
