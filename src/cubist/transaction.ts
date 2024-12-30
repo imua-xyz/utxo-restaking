@@ -179,34 +179,11 @@ class BitcoinTransactionBuilder {
       if (change < 0) {
         throw new Error(`Insufficient funds! Available: ${totalAmount}, needed: ${amount + fee}`);
       }
-      // Create new Transaction for TXID calculation
-      // For Native SegWit addresses, the calculated txid will match the final broadcasted txid
-      // because the witness data is segregated and doesn't affect txid calculation
-      const tx = new bc.Transaction();
-      tx.version = 2; // Set transaction version
-      // Add inputs (previous transaction outputs)
-      // Note: txid needs to be reversed due to Bitcoin's internal byte order
-      for (const utxo of selectedUtxos) {
-        tx.addInput(Buffer.from(utxo.txid, "hex").reverse(), utxo.vout);
-      }
-      // Add recipient output with address script and amount
-      tx.addOutput(bc.address.toOutputScript(toAddress, this.network), amount);
-      // Add change output if above dust threshold
-      // This prevents creating outputs with economically insignificant amounts
-      if (change > btcConfig.DUST_THRESHOLD) {
-        tx.addOutput(bc.address.toOutputScript(fromAddress, this.network), change);
-      }
-      // Calculate txid
-      // For SegWit transactions, this will be identical to the final transaction ID
-      // as witness data is not included in the txid calculation
-      const calculatedTxid = tx.getId();
-      // Create PSBT (Partially Signed Bitcoin Transaction) for the actual transaction
-      // This will be used for signing the transaction later
+      // Create new PSBT for calculation
       const calculationPsbt = new bc.Psbt({ network: this.network });
       calculationPsbt.setVersion(2);
       calculationPsbt.setLocktime(0);
-      // Add inputs to PSBT with witness UTXO information
-      // This is required for signing SegWit transactions
+      // Add inputs without signatures
       for (const utxo of selectedUtxos) {
         calculationPsbt.addInput({
           hash: utxo.txid,
@@ -217,20 +194,21 @@ class BitcoinTransactionBuilder {
           },
         });
       }
-      // Add outputs to PSBT
-      // These must match the outputs in the transaction above
+      // Add recipient output
       calculationPsbt.addOutput({
         address: toAddress,
         value: amount,
       });
-      // Add change output to PSBT if above dust threshold
+      // Add change output if above dust threshold
       if (change > btcConfig.DUST_THRESHOLD) {
         calculationPsbt.addOutput({
           address: fromAddress,
           value: change,
         });
       }
-
+      // Calculate TXID from unsigned transaction
+      const unsignedTx = calculationPsbt.extractTransaction(true);
+      const calculatedTxid = unsignedTx.getId();
       return {
         psbt: calculationPsbt,
         calculatedTxid,

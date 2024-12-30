@@ -3,7 +3,11 @@ import { createLogger } from "../utils/logger";
 import { DBHelper } from "../utils/dbhelper";
 import { btcConfig, exoChainConfig } from "../config/config";
 import { SignatureExoSrv } from "./signature.exo";
-import { execBtcPrincipalTransaction, execBtcRewardTransaction } from "../cubist/transaction";
+import {
+  execBtcPrincipalTransaction,
+  execBtcRewardTransaction,
+  calculateBtcTransactionId,
+} from "../cubist/transaction";
 import { ClientChain, ClientChainId, CrossChainTx, StakeMsg, Status } from "../types/crossChainTxTypes";
 import utxoGatewayABI from "../abi/utxogateway.json";
 
@@ -517,24 +521,63 @@ export class CrossChainTxSrv {
   /**
    * Sends a Bitcoin transaction based on the provided CrossChainTx object.
    * This method handles both principal and reward transactions.
-   *
+   * Sends BTC transaction with pre-calculation validation
+   * Compares predicted txid with actual broadcast txid
    * @param {CrossChainTx} tx - The cross-chain transaction object containing transaction details.
    * @returns {Promise<void>} A promise that resolves when the transaction is sent and stored successfully.
    * @throws {Error} If there's an error during the transaction process.
    */
   private async sendBtcTransaction(tx: CrossChainTx): Promise<void> {
-    this.logger.info("Sending BTC withdrawl transaction:", { txTag: tx.txTag });
+    this.logger.info("Initiating BTC withdrawal transaction:", { txTag: tx.txTag });
     try {
-      const btcTxId = await this.executeBtcTransaction(tx);
-      await this.storeBtcTransaction(tx.txTag, btcTxId, "withdraw");
-      await this.updateTransactionStatus(tx.txTag, Status.Processing, "withdraw", "exo");
-      this.logger.info("BTC transaction sent successfully:", { txTag: tx.txTag, btcTxId });
+      // Pre-calculate expected transaction ID
+      const predictedTxId = await calculateBtcTransactionId(tx);
+      this.logger.info("Predicted BTC transaction ID:", {
+        txTag: tx.txTag,
+        predictedTxId,
+      });
+      // Execute actual transaction
+      const broadcastTxId = await this.executeBtcTransaction(tx);
+      // Validate txid match for Native SegWit addresses
+      if (this.isNativeSegWitAddress(tx.fromAddress)) {
+        if (predictedTxId !== broadcastTxId) {
+          throw new Error(`Transaction ID mismatch. Predicted: ${predictedTxId}, Actual: ${broadcastTxId}`);
+        }
+        this.logger.info("Transaction ID validation successful", {
+          txTag: tx.txTag,
+          predictedTxId,
+          broadcastTxId,
+        });
+      }
+      // Store transaction details
+      await Promise.all([
+        this.storeBtcTransaction(tx.txTag, broadcastTxId, "withdraw"),
+        this.updateTransactionStatus(tx.txTag, Status.Processing, "withdraw", "exo"),
+      ]);
+      this.logger.info("BTC transaction completed successfully:", {
+        txTag: tx.txTag,
+        predictedTxId,
+        broadcastTxId,
+        status: Status.Processing,
+      });
     } catch (error) {
-      this.logger.error(
-        `Error sending Withdraw BTC transaction: txTag: ${tx.txTag}, the error is ${error instanceof Error ? error.message : String(error)}`,
-      );
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      this.logger.error("BTC withdrawal transaction failed:", {
+        txTag: tx.txTag,
+        error: errorMessage,
+        stack: error instanceof Error ? error.stack : undefined,
+      });
       throw error;
     }
+  }
+
+  /**
+   * Checks if address is Native SegWit
+   * @param address Bitcoin address to check
+   * @returns boolean indicating if address is Native SegWit
+   */
+  private isNativeSegWitAddress(address: string): boolean {
+    return address.startsWith("bc1q") || address.startsWith("tb1q");
   }
 
   /**
