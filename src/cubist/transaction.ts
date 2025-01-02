@@ -179,11 +179,24 @@ class BitcoinTransactionBuilder {
       if (change < 0) {
         throw new Error(`Insufficient funds! Available: ${totalAmount}, needed: ${amount + fee}`);
       }
+      // Create transaction for TXID calculation
+      const tx = new bc.Transaction();
+      tx.version = 2;
+      // Add inputs with reversed txid (Bitcoin's internal byte order)
+      for (const utxo of selectedUtxos) {
+        tx.addInput(Buffer.from(utxo.txid, "hex").reverse(), utxo.vout);
+      }
+      // Add outputs
+      tx.addOutput(bc.address.toOutputScript(toAddress, this.network), amount);
+      if (change > btcConfig.DUST_THRESHOLD) {
+        tx.addOutput(bc.address.toOutputScript(fromAddress, this.network), change);
+      }
+      const calculatedTxid = tx.getId();
       // Create new PSBT for calculation
       const calculationPsbt = new bc.Psbt({ network: this.network });
       calculationPsbt.setVersion(2);
       calculationPsbt.setLocktime(0);
-      // Add inputs without signatures
+      // Add inputs with witness UTXO information
       for (const utxo of selectedUtxos) {
         calculationPsbt.addInput({
           hash: utxo.txid,
@@ -206,9 +219,7 @@ class BitcoinTransactionBuilder {
           value: change,
         });
       }
-      // Calculate TXID from unsigned transaction
-      const unsignedTx = calculationPsbt.extractTransaction(true);
-      const calculatedTxid = unsignedTx.getId();
+
       return {
         psbt: calculationPsbt,
         calculatedTxid,
