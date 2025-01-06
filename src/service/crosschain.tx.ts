@@ -392,6 +392,7 @@ export class CrossChainTxSrv {
     if (!exoTxVerified) {
       throw new Error("EXO transaction verification failed");
     }
+    await this.processConsumePegOutRequest(tx.fromChain, Number(tx.txTag));
     await this.sendBtcTransaction(tx);
   }
 
@@ -690,6 +691,142 @@ export class CrossChainTxSrv {
       });
 
       return [];
+    }
+  }
+
+  /**
+   * Process a single PegOut request for a specific client chain and nonce
+   * @param clientChain - The client chain object
+   * @param requestNonce - The request nonce number
+   */
+  public async processConsumePegOutRequest(clientChain: ClientChain, requestNonce: number): Promise<void> {
+    try {
+      const clientChainId = ClientChainId[clientChain];
+
+      // Prepare contract call data for consumePegOutRequest function
+      const data = this.utxoContract.interface.encodeFunctionData("consumePegOutRequest", [
+        clientChainId,
+        requestNonce,
+      ]);
+
+      // Get wallet address for transaction signing
+      const fromAddress = this.signatureExoSrv.getLocalWallet()?.address;
+      const toAddress = this.utxoContract.target;
+
+      // Estimate gas for the transaction
+      const gasEstimate = await this.exoProvider.estimateGas({
+        from: fromAddress,
+        to: toAddress,
+        data: data,
+      });
+
+      // Get current gas price from network
+      const feeData = await this.exoProvider.getFeeData();
+      const currentGasPrice = feeData.gasPrice;
+
+      // Construct transaction object with all necessary parameters
+      const txObject = {
+        from: fromAddress,
+        to: toAddress,
+        data: data,
+        gasLimit: gasEstimate,
+        gasPrice: currentGasPrice,
+      };
+
+      this.logger.info("Processing consumePegOutRequest:", {
+        clientChainId,
+        requestNonce,
+        fromAddress,
+        contractAddress: toAddress,
+      });
+
+      // Sign the transaction with the local wallet
+      const signedTx = await this.signatureExoSrv.signTransaction(txObject);
+      this.logger.debug("Transaction signed successfully", {
+        signedTx: signedTx,
+        requestNonce,
+      });
+
+      // Broadcast the signed transaction to the network
+      const txResponse = await this.signatureExoSrv.sendTransaction(txObject);
+
+      // Wait for transaction confirmation
+      const receipt = await txResponse.wait();
+
+      // Update the request status in database
+      // await this.updatePegOutRequestStatus(
+      //     clientChainId,
+      //     BigInt(requestNonce),
+      //     'CONSUMED',
+      //     receipt!.hash
+      // );
+
+      this.logger.info("PegOut request consumed successfully:", {
+        clientChainId,
+        requestNonce,
+        txHash: receipt?.hash,
+      });
+
+      // Parse and log the PegOutRequestConsumed event
+      const event = receipt!.logs
+        .map((log) => {
+          try {
+            return this.utxoContract.interface.parseLog({
+              topics: log.topics,
+              data: log.data,
+            });
+          } catch {
+            return null;
+          }
+        })
+        .find((event) => event?.name === "PegOutRequestConsumed");
+
+      if (event) {
+        this.logger.info("PegOutRequestConsumed event:", {
+          withdrawType: event.args.withdrawType,
+          clientChainId: event.args.clientChainId,
+          requestNonce: event.args.requestNonce,
+          requester: event.args.requester,
+          clientAddress: event.args.clientAddress,
+          amount: event.args.amount.toString(),
+        });
+      }
+    } catch (error) {
+      // Handle specific contract error cases
+      if (error instanceof Error) {
+        if (error.message.includes("RequestAlreadyProcessed")) {
+          this.logger.warn("Request already processed:", {
+            clientChainId: ClientChainId[clientChain],
+            requestNonce,
+          });
+          return;
+        }
+        if (error.message.includes("InvalidRequestNonce")) {
+          this.logger.error("Invalid request nonce:", {
+            clientChainId: ClientChainId[clientChain],
+            requestNonce,
+          });
+          throw error;
+        }
+        if (error.message.includes("RequestNotFound")) {
+          this.logger.error("Request not found:", {
+            clientChainId: ClientChainId[clientChain],
+            requestNonce,
+          });
+          throw error;
+        }
+      }
+
+      // Log general processing errors
+      this.logger.error("Error processing PegOut request:", {
+        clientChainId: ClientChainId[clientChain],
+        requestNonce,
+        error: {
+          message: error instanceof Error ? error.message : String(error),
+          stack: error instanceof Error ? error.stack : undefined,
+        },
+      });
+      throw error;
     }
   }
 
