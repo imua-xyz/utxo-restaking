@@ -348,7 +348,6 @@ export class CrossChainTxSrv {
     try {
       if (tx.fromChain === ClientChain.EXO && tx.toChain === ClientChain.BTC) {
         await this.processExoToBtc(tx);
-        await this.updateTransactionStatus(tx.txTag, Status.Processing, "withdraw", "exo");
         this.logger.info("Withdraw transaction is processing:", { txTag: tx.txTag });
       } else {
         this.logger.error(`Unsupported chain combination for withdraw: ${tx.fromChain} to ${tx.toChain}`);
@@ -392,8 +391,21 @@ export class CrossChainTxSrv {
     if (!exoTxVerified) {
       throw new Error("EXO transaction verification failed");
     }
-    await this.processConsumePegOutRequest(tx.fromChain, Number(tx.txTag));
-    await this.sendBtcTransaction(tx);
+    try {
+      // First process the PegOut request
+      // Only proceed to BTC transaction if this step succeeds
+      await this.processNextPegOutRequest(tx.fromChain, Number(tx.txTag));
+
+      // If processConsumePegOutRequest succeeds, proceed with BTC transaction
+      await this.sendBtcTransaction(tx);
+    } catch (error) {
+      this.logger.error("Error in processExoToBtc:", {
+        txTag: tx.txTag,
+        error: error instanceof Error ? error.message : "Unknown error",
+      });
+      // Re-throw the error to be handled by the caller
+      throw error;
+    }
   }
 
   /**
@@ -699,15 +711,11 @@ export class CrossChainTxSrv {
    * @param clientChain - The client chain object
    * @param requestNonce - The request nonce number
    */
-  public async processConsumePegOutRequest(clientChain: ClientChain, requestNonce: number): Promise<void> {
+  public async processNextPegOutRequest(clientChain: ClientChain, requestNonce: number): Promise<void> {
     try {
       const clientChainId = ClientChainId[clientChain];
-
-      // Prepare contract call data for consumePegOutRequest function
-      const data = this.utxoContract.interface.encodeFunctionData("consumePegOutRequest", [
-        clientChainId,
-        requestNonce,
-      ]);
+      // Prepare contract call data for processNextPegOutRequest function
+      const data = this.utxoContract.interface.encodeFunctionData("processNextPegOutRequest", [clientChainId]);
 
       // Get wallet address for transaction signing
       const fromAddress = this.signatureExoSrv.getLocalWallet()?.address;
@@ -733,7 +741,7 @@ export class CrossChainTxSrv {
         gasPrice: currentGasPrice,
       };
 
-      this.logger.info("Processing consumePegOutRequest:", {
+      this.logger.info("Processing processNextPegOutRequest:", {
         clientChainId,
         requestNonce,
         fromAddress,
@@ -753,13 +761,25 @@ export class CrossChainTxSrv {
       // Wait for transaction confirmation
       const receipt = await txResponse.wait();
 
-      // Update the request status in database
-      // await this.updatePegOutRequestStatus(
-      //     clientChainId,
-      //     BigInt(requestNonce),
-      //     'CONSUMED',
-      //     receipt!.hash
-      // );
+      // Decode the return value from the transaction receipt
+      const returnData = receipt!.logs[receipt!.logs.length - 1].data;
+      const decodedResult = this.utxoContract.interface.decodeFunctionResult("processNextPegOutRequest", returnData);
+
+      // Get the processed PegOutRequest
+      const processedRequest = decodedResult[0];
+
+      this.logger.info("processNextPegOutRequest successfully:", {
+        clientChainId,
+        requestNonce: processedRequest.nonce.toString(),
+        requester: processedRequest.requester,
+        clientAddress: processedRequest.clientAddress,
+        amount: processedRequest.amount.toString(),
+        withdrawType: processedRequest.withdrawType,
+        txHash: receipt!.hash,
+      });
+
+      // Update the transaction status in the database
+      await this.updateTransactionStatus(String(requestNonce), Status.Processing, "withdraw", "exo");
 
       this.logger.info("PegOut request consumed successfully:", {
         clientChainId,
@@ -846,7 +866,7 @@ export class CrossChainTxSrv {
           const requestId = ethers.zeroPadBytes(ethers.toUtf8Bytes(txId), 32);
 
           // Prepare the transaction data
-          const data = this.utxoContract.interface.encodeFunctionData("processPegOut", [btcTxTag, requestId]);
+          const data = this.utxoContract.interface.encodeFunctionData("markPegOutRequestProcessed", [btcTxTag, requestId]);
 
           const fromAddress = this.signatureExoSrv.getLocalWallet()?.address;
           const toAddress = this.utxoContract.target;
