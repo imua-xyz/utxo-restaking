@@ -394,7 +394,7 @@ export class CrossChainTxSrv {
     try {
       // First process the PegOut request
       // Only proceed to BTC transaction if this step succeeds
-      await this.processNextPegOutRequest(tx.fromChain, Number(tx.txTag));
+      await this.processNextPegOutRequest(tx.toChain, Number(tx.txTag));
 
       // If processConsumePegOutRequest succeeds, proceed with BTC transaction
       await this.sendBtcTransaction(tx);
@@ -709,9 +709,9 @@ export class CrossChainTxSrv {
   /**
    * Process a single PegOut request for a specific client chain and nonce
    * @param clientChain - The client chain object
-   * @param requestNonce - The request nonce number
+   * @param requestId - The request nonce number
    */
-  public async processNextPegOutRequest(clientChain: ClientChain, requestNonce: number): Promise<void> {
+  public async processNextPegOutRequest(clientChain: ClientChain, requestId: number): Promise<void> {
     try {
       const clientChainId = ClientChainId[clientChain];
       // Prepare contract call data for processNextPegOutRequest function
@@ -743,7 +743,7 @@ export class CrossChainTxSrv {
 
       this.logger.info("Processing processNextPegOutRequest:", {
         clientChainId,
-        requestNonce,
+        requestId,
         fromAddress,
         contractAddress: toAddress,
       });
@@ -752,7 +752,7 @@ export class CrossChainTxSrv {
       const signedTx = await this.signatureExoSrv.signTransaction(txObject);
       this.logger.debug("Transaction signed successfully", {
         signedTx: signedTx,
-        requestNonce,
+        requestId,
       });
 
       // Broadcast the signed transaction to the network
@@ -761,95 +761,84 @@ export class CrossChainTxSrv {
       // Wait for transaction confirmation
       const receipt = await txResponse.wait();
 
-      // Decode the return value from the transaction receipt
-      const returnData = receipt!.logs[receipt!.logs.length - 1].data;
-      const decodedResult = this.utxoContract.interface.decodeFunctionResult("processNextPegOutRequest", returnData);
-
-      // Get the processed PegOutRequest
-      const processedRequest = decodedResult[0];
-
-      this.logger.info("processNextPegOutRequest successfully:", {
-        clientChainId,
-        requestNonce: processedRequest.nonce.toString(),
-        requester: processedRequest.requester,
-        clientAddress: processedRequest.clientAddress,
-        amount: processedRequest.amount.toString(),
-        withdrawType: processedRequest.withdrawType,
-        txHash: receipt!.hash,
-      });
-
-      // Update the transaction status in the database
-      await this.updateTransactionStatus(String(requestNonce), Status.Processing, "withdraw", "exo");
-
-      this.logger.info("PegOut request consumed successfully:", {
-        clientChainId,
-        requestNonce,
-        txHash: receipt?.hash,
-      });
-
-      // Parse and log the PegOutRequestConsumed event
-      const event = receipt!.logs
-        .map((log) => {
-          try {
-            return this.utxoContract.interface.parseLog({
-              topics: log.topics,
-              data: log.data,
-            });
-          } catch {
-            return null;
-          }
-        })
-        .find((event) => event?.name === "PegOutRequestConsumed");
-
+      // Get event signature hash and find matching event log
+      const eventSignature = "PegOutRequestProcessing(uint8,uint8,uint64,address,bytes,uint256)";
+      const eventTopic = ethers.id(eventSignature);
+      const event = receipt!.logs.find((log) => log.topics[0] === eventTopic);
       if (event) {
-        this.logger.info("PegOutRequestConsumed event:", {
-          withdrawType: event.args.withdrawType,
-          clientChainId: event.args.clientChainId,
-          requestNonce: event.args.requestNonce,
-          requester: event.args.requester,
-          clientAddress: event.args.clientAddress,
-          amount: event.args.amount.toString(),
+        // Parse the event log data
+        const parsedEvent = this.utxoContract.interface.parseLog({
+          topics: event.topics,
+          data: event.data,
         });
+        // Convert parsed event data to PegOutRequest format
+        const processedRequest = {
+          withdrawType: Number(parsedEvent!.args[0]), // uint8 withdrawType
+          clientChainId: Number(parsedEvent!.args[1]), // ClientChainID clientChainId
+          requestNonce: Number(parsedEvent!.args[2]), // uint64 requestNonce
+          requester: parsedEvent!.args[3], // address requester
+          clientAddress: parsedEvent!.args[4], // bytes clientAddress
+          amount: BigInt(parsedEvent!.args[5]), // uint256 amount
+        };
+
+        // Verify that the processed request nonce matches the expected requestId
+        if (requestId !== processedRequest.requestNonce) {
+          this.logger.error("Request nonce mismatch:", {
+            expectedRequestId: requestId,
+            actualRequestNonce: processedRequest.requestNonce,
+            clientChainId,
+            txHash: receipt!.hash,
+          });
+          throw new Error(`Request nonce mismatch: expected ${requestId}, got ${processedRequest.requestNonce}`);
+        }
+
+        // Log successful processing of the request
+        this.logger.info("processNextPegOutRequest successfully:", {
+          clientChainId,
+          requestNonce: processedRequest.requestNonce,
+          requester: processedRequest.requester,
+          clientAddress: processedRequest.clientAddress,
+          amount: processedRequest.amount.toString(),
+          withdrawType: processedRequest.withdrawType,
+          txHash: receipt!.hash,
+        });
+      } else {
+        throw new Error("PegOutRequestProcessing event not found in transaction receipt");
       }
     } catch (error) {
-      // Handle specific contract error cases
+      // Handle specific error cases with appropriate logging
       if (error instanceof Error) {
         if (error.message.includes("RequestAlreadyProcessed")) {
-          this.logger.warn("Request already processed:", {
+          this.logger.warn("Request already processed", {
             clientChainId: ClientChainId[clientChain],
-            requestNonce,
+            requestId,
           });
-          return;
-        }
-        if (error.message.includes("InvalidRequestNonce")) {
-          this.logger.error("Invalid request nonce:", {
-            clientChainId: ClientChainId[clientChain],
-            requestNonce,
-          });
-          throw error;
         }
         if (error.message.includes("RequestNotFound")) {
-          this.logger.error("Request not found:", {
+          this.logger.error("No pending request found", {
             clientChainId: ClientChainId[clientChain],
-            requestNonce,
+            requestId,
           });
-          throw error;
+        }
+        // Handle request nonce mismatch error specifically
+        if (error.message.includes("Request nonce mismatch")) {
+          this.logger.error("Request nonce mismatch error", {
+            clientChainId: ClientChainId[clientChain],
+            requestId,
+            error: error.message,
+          });
         }
       }
 
-      // Log general processing errors
+      // Log general error information
       this.logger.error("Error processing PegOut request:", {
         clientChainId: ClientChainId[clientChain],
-        requestNonce,
-        error: {
-          message: error instanceof Error ? error.message : String(error),
-          stack: error instanceof Error ? error.stack : undefined,
-        },
+        requestId,
+        error: error instanceof Error ? error.message : "Unknown error",
       });
       throw error;
     }
   }
-
   /**
    * Processes successful withdraw transactions by calling the smart contract's processPegOut function.
    *
@@ -866,7 +855,10 @@ export class CrossChainTxSrv {
           const requestId = ethers.zeroPadBytes(ethers.toUtf8Bytes(txId), 32);
 
           // Prepare the transaction data
-          const data = this.utxoContract.interface.encodeFunctionData("markPegOutRequestProcessed", [btcTxTag, requestId]);
+          const data = this.utxoContract.interface.encodeFunctionData("markPegOutRequestProcessed", [
+            btcTxTag,
+            requestId,
+          ]);
 
           const fromAddress = this.signatureExoSrv.getLocalWallet()?.address;
           const toAddress = this.utxoContract.target;

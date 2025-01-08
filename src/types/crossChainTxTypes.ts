@@ -14,6 +14,14 @@ export const ClientChainId: Record<ClientChain, number> = {
   [ClientChain.DOGE]: 2,
 } as const;
 
+export interface PegOutRequest {
+  clientChainId: number;
+  nonce: number;
+  requester: string;
+  clientAddress: string; // bytes in Solidity maps to string in TypeScript
+  amount: bigint;
+  withdrawType: number;
+}
 export interface StakeMsg {
   clientChainId: number; // ClientChainID
   clientAddress: Uint8Array | string; // The address of the depositor on the source chain
