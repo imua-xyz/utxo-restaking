@@ -136,7 +136,7 @@ export class CrossChainTxSrv {
    */
   private async processDepositPendingTransactions(): Promise<void> {
     const pendingTxs = await this.getDepositPendingTransactions();
-    pendingTxs.sort((a, b) => a.txTime.getTime() - b.txTime.getTime());
+    pendingTxs.sort((a, b) => a.nonce - b.nonce);
     for (const tx of pendingTxs) {
       await this.processDepositTransaction(tx);
     }
@@ -210,6 +210,7 @@ export class CrossChainTxSrv {
    */
   private mapDbRowsToDepositTx(rows: any[]): CrossChainTx[] {
     return rows.map((row) => ({
+      nonce: row.nonce, // Map nonce to nonce
       txTag: row.tx_tag, // Map tx_tag to txTag
       txId: row.tx_id, // Map tx_id to txId
       vout: row.vout, // Directly assign vout
@@ -233,6 +234,7 @@ export class CrossChainTxSrv {
    */
   private mapDbRowsToWithdrawTx(rows: any[]): CrossChainTx[] {
     return rows.map((row) => ({
+      nonce: row.nonce, // Map nonce to nonce
       txTag: row.tx_tag, // Map tx_tag to txTag
       txId: row.tx_id, // Map tx_id to txId
       fromChain: row.from_chain, // Map from_chain to fromChain
@@ -266,6 +268,7 @@ export class CrossChainTxSrv {
       txTag: ethers.toUtf8Bytes(tx.txTag),
     };
   }
+  
   /**
    * Gets the nonce for a given address.
    * @private
@@ -1063,19 +1066,66 @@ export class CrossChainTxSrv {
       this.logger.info("Received SIGTERM. Gracefully shutting down.");
       this.stop();
     });
+
+    // Add SIGQUIT handler
+    process.on("SIGQUIT", () => {
+      this.logger.info("Received SIGQUIT. Gracefully shutting down.");
+      this.stop();
+    });
+
+    // Handle uncaught exceptions
+    process.on('uncaughtException', (error) => {
+      this.logger.error('Uncaught Exception:', error);
+      this.stop();
+    });
+
+    // Handle unhandled promise rejections
+    process.on('unhandledRejection', (reason, promise) => {
+      this.logger.error('Unhandled Rejection at:', promise, 'reason:', reason);
+      this.stop();
+    });
   }
 
   /**
    * Stops the CrossChainTxSrv.
+   * Cleans up resources and ensures graceful shutdown.
    * @public
    */
   public stop(): void {
-    this.isMonitoringActive = false;
-    if (this.timer) {
-      clearTimeout(this.timer);
-      this.timer = null;
+    try {
+      // Stop monitoring
+      this.isMonitoringActive = false;
+
+      // Clear any pending timers
+      if (this.timer) {
+        clearTimeout(this.timer);
+        this.timer = null;
+      }
+
+      // Close provider connection if it exists
+      if (this.exoProvider) {
+        this.exoProvider.destroy();
+      }
+
+      // Remove contract listeners if any
+      if (this.utxoContract) {
+        this.utxoContract.removeAllListeners();
+      }
+
+      this.logger.info("CrossChainTxSrv stopped successfully");
+
+      // Add a small delay to ensure logs are written and connections are closed
+      setTimeout(() => {
+        process.exit(0);
+      }, 1000);
+
+    } catch (error) {
+      this.logger.error("Error during shutdown:", error);
+      // Force exit after error
+      setTimeout(() => {
+        process.exit(1);
+      }, 1000);
     }
-    this.logger.info("CrossChainTxSrv stopped");
   }
 }
 

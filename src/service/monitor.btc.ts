@@ -1,6 +1,6 @@
 import { btcConfig } from "../config/config";
 import { createLogger } from "../utils/logger";
-import { getAddressTxs, getBlockHeight, getTransactionStatus } from "../network/network";
+import { getTxIndexInBlock, getAddressTxs, getBlockHeight, getTransactionStatus } from "../network/network";
 import { DBHelper } from "../utils/dbhelper";
 import { ClientChain, CrossChainTx } from "../types/crossChainTxTypes";
 import { BigNumber } from "bignumber.js";
@@ -16,7 +16,35 @@ class MonitorBtcSrv {
   private processedTxs: Set<string> = new Set<string>();
   private logger: ReturnType<typeof createLogger>;
   private readonly MIN_CONFIRMATIONS = 6;
-  private readonly MIN_AMOUNT = 0.0001; // BTC
+  private readonly MIN_AMOUNT = 10000; // 0.0001 BTC, in satoshi with 8 decimals
+
+  /**
+   * Validates the Bitcoin configuration
+   * @private
+   * @throws {Error} If any required configuration is missing or invalid
+   */
+  private validateConfig(): void {
+    if (!btcConfig.BITCOIN_RPC) {
+      throw new Error('Bitcoin RPC URL is not configured');
+    }
+    if (!btcConfig.VAULT_ADDRESS) {
+      throw new Error('Bitcoin vault address is not configured');
+    }
+    
+    // TODO: validate vault address correct format
+
+    // Validate RPC URL format
+    try {
+      new URL(btcConfig.BITCOIN_RPC);
+    } catch (error) {
+      throw new Error('Invalid Bitcoin RPC URL format');
+    }
+
+    this.logger.info('Bitcoin configuration validated successfully', {
+      rpcUrl: btcConfig.BITCOIN_RPC,
+      vaultAddress: btcConfig.VAULT_ADDRESS
+    });
+  }
 
   /**
    * Constructor for MonitorBtcSrv
@@ -34,6 +62,14 @@ class MonitorBtcSrv {
       logDir: "logs/btcsrv",
       level: "info",
     });
+
+    try {
+      this.validateConfig();
+    } catch (error) {
+      this.logger.error('Failed to validate Bitcoin configuration:', error);
+      throw error; // Re-throw to prevent service from starting
+    }
+
     this.setupSignalHandlers();
   }
 
@@ -53,6 +89,24 @@ class MonitorBtcSrv {
       this.logger.info("Received SIGTERM. Gracefully shutting down.");
       this.stop();
     });
+
+    // Add SIGQUIT handler as well
+    process.on("SIGQUIT", () => {
+      this.logger.info("Received SIGQUIT. Gracefully shutting down.");
+      this.stop();
+    });
+
+    // Handle uncaught exceptions
+    process.on('uncaughtException', (error) => {
+      this.logger.error('Uncaught Exception:', error);
+      this.stop();
+    });
+
+    // Handle unhandled promise rejections
+    process.on('unhandledRejection', (reason, promise) => {
+      this.logger.error('Unhandled Rejection at:', promise, 'reason:', reason);
+      this.stop();
+    });
   }
 
   /**
@@ -66,6 +120,11 @@ class MonitorBtcSrv {
       this.timer = null;
     }
     this.logger.info("MonitorBtcSrv stopped");
+
+    // Add a small delay before exiting to ensure logs are written
+    setTimeout(() => {
+      process.exit(0);  // Force exit with success code
+    }, 1000);
   }
 
   /**
@@ -256,79 +315,94 @@ class MonitorBtcSrv {
    * - Transactions with an amount less than MIN_AMOUNT
    *
    * @private
-   * @param {string} address - The Bitcoin address (vault address) to process transactions for.
-   * @param {string} baseUrl - The base URL for the Bitcoin API.
    * @returns {Promise<void>}
    * @throws Will log an error if there's an issue processing the transactions.
    */
-  private async processDepositTransactions(address: string, baseUrl: string): Promise<void> {
+  private async processDepositTransactions(): Promise<void> {
     try {
-      const transactions = await getAddressTxs(address, baseUrl);
-      for (const tx of transactions) {
-        // Skip if confirmations are less than MIN_CONFIRMATIONS
-        if (tx.status.confirmed && tx.status.block_height) {
-          const currentHeight = await getBlockHeight(baseUrl);
-          const confirmations = currentHeight - tx.status.block_height + 1;
-          if (confirmations < this.MIN_CONFIRMATIONS) {
-            continue;
-          }
-        } else {
-          // Skip unconfirmed transactions
+      // Get all transactions
+      const transactions = await getAddressTxs(btcConfig.VAULT_ADDRESS, btcConfig.BITCOIN_RPC);
+      const currentHeight = await getBlockHeight(btcConfig.BITCOIN_RPC);
+
+      // First filter confirmed transactions with minimum confirmations
+      const confirmedTxs = transactions.filter(tx => 
+        tx.status.confirmed && 
+        tx.status.block_height && 
+        tx.status.block_height <= currentHeight &&
+        (currentHeight - tx.status.block_height + 1) >= this.MIN_CONFIRMATIONS
+      );
+
+      // Then get indices only for confirmed transactions
+      const confirmedTxsWithIndex = await Promise.all(
+        confirmedTxs.map(async (tx) => {
+          const txIndex = await getTxIndexInBlock(tx.txid, btcConfig.BITCOIN_RPC);
+          return { ...tx, txIndex };
+        })
+      );
+
+      // Sort by block height and tx index
+      confirmedTxsWithIndex.sort((a, b) => {
+        if (a.status.block_height !== b.status.block_height) {
+          return a.status.block_height - b.status.block_height;
+        }
+        return a.txIndex - b.txIndex;
+      });
+
+      // Exit if no transactions with enough confirmations
+      if (confirmedTxsWithIndex.length === 0) {
+        this.logger.info("No transactions with enough confirmations found");
+        return;
+      }
+
+      let txNonce = 0;
+      for (const tx of confirmedTxsWithIndex) {
+        if (!this.isValidDepositTransaction(tx)) {
           continue;
         }
-        let isFromVault = false;
-        // Check if any input is from the vault address
-        for (const input of tx.vin) {
-          if (input.prevout.scriptpubkey_address === address) {
-            isFromVault = true;
-            break;
-          }
+
+        txNonce++;
+        const vaultOutput = tx.vout.find(
+          (output: any) => output.scriptpubkey_address === btcConfig.VAULT_ADDRESS
+        );
+        const vout = tx.vout.indexOf(vaultOutput);
+        const txTag = `${tx.txid.toLowerCase()}-${vout}`;
+
+        // Skip if already processed
+        if (this.processedTxs.has(txTag)) {
+          continue;
         }
-        // Skip this transaction if it's from the vault
-        if (isFromVault) continue;
 
-        for (let vout = 0; vout < tx.vout.length; vout++) {
-          const output = tx.vout[vout];
-          if (output.scriptpubkey_address !== address) continue;
+        const opReturnOutput = tx.vout.find(
+          (output: any) => output.scriptpubkey_type === "op_return"
+        );
+        const hexOpReturnData = opReturnOutput.scriptpubkey.slice(4); // Already a hex string
+        
+        this.logger.info(
+          `Processing deposit transaction ${tx.txid} with nonce ${txNonce} ` +
+          `(block ${tx.status.block_height}, index ${tx.txIndex})`
+        );
 
-          // Check if the amount is greater than or equal to MIN_AMOUNT
-          const amount = this.satoshiToBTC(output.value);
-          if (amount.isLessThan(this.MIN_AMOUNT)) continue;
-          const txTag = `${tx.txid.toLowerCase()}-${vout}`;
-          if (!this.processedTxs.has(txTag)) {
-            const opReturnOutput = tx.vout.find((output: any) => output.scriptpubkey_type === "op_return");
-            if (!opReturnOutput) {
-              this.logger.info(`No OP_RETURN output found in transaction ${tx.txid}. Skipping.`);
-              continue;
-            }
-            const hexOpReturnData = opReturnOutput.scriptpubkey.slice(4);
-            const rawOpReturnData = Buffer.from(hexOpReturnData, "hex").toString("utf8");
-            this.logger.info(`Found OP_RETURN hex data: ${hexOpReturnData}, raw data: ${rawOpReturnData}`);
-            // TODO: optimize the next step.
-            // const proof = await getTxProof(tx.txid, baseUrl);
-            // await submitToCrossChainBridge(tx, proof, opReturnData, "exoAddressInHex");
-            const crossChainTx: CrossChainTx = {
-              txTag: txTag,
-              txId: tx.txid,
-              vout: vout,
-              fromChain: ClientChain.BTC,
-              toChain: ClientChain.EXO, // Assuming EXO is the destination chain
-              fromAddress: tx.vin[0].prevout.scriptpubkey_address,
-              toAddress: rawOpReturnData, //exo address corresponding to btc address
-              vaultAddress: btcConfig.VAULT_ADDRESS,
-              amount: amount.toString(),
-              fee: this.satoshiToBTC(tx.fee || 0).toString(),
-              txTime: new Date(tx.status.block_time * 1000),
-              status: "pending",
-            };
+        const crossChainTx: CrossChainTx = {
+          nonce: txNonce,
+          txTag: txTag,
+          txId: tx.txid,
+          vout: vout,
+          fromChain: ClientChain.BTC,
+          toChain: ClientChain.EXO,
+          fromAddress: tx.vin[0].prevout.scriptpubkey_address,
+          toAddress: `0x${hexOpReturnData}`, // Use hex string directly with '0x` prefix
+          vaultAddress: btcConfig.VAULT_ADDRESS,
+          amount: vaultOutput.value,
+          fee: tx.fee,
+          txTime: new Date(tx.status.block_time * 1000),
+          status: "pending",
+        };
 
-            await this.saveCrossChainTx(crossChainTx);
-            this.processedTxs.add(txTag);
-          }
-        }
+        await this.saveCrossChainTx(crossChainTx);
+        this.processedTxs.add(txTag);
       }
     } catch (error) {
-      this.logger.error(`Error processing transactions for address ${address}:`, { error });
+      this.logger.error(`Error processing transactions for address ${btcConfig.VAULT_ADDRESS}:`, { error });
     }
   }
 
@@ -425,7 +499,7 @@ class MonitorBtcSrv {
 
     try {
       const [depositResult, withdrawResult] = await Promise.allSettled([
-        this.processDepositTransactions(address, baseUrl),
+        this.processDepositTransactions(),
         this.processWithdrawTransactions(),
       ]);
 
@@ -495,6 +569,59 @@ class MonitorBtcSrv {
     }
   }
 
+  private isValidDepositTransaction(tx: any): boolean {
+    // Skip if not confirmed or not enough confirmations
+    if (!tx.status.confirmed || !tx.status.block_height) {
+      return false;
+    }
+
+    // Check if it's from vault (should not be)
+    const isFromVault = tx.vin.some(
+      (input: any) => input.prevout.scriptpubkey_address === btcConfig.VAULT_ADDRESS
+    );
+    if (isFromVault) {
+      return false;
+    }
+
+    // Check if there's exactly one output to vault with minimum amount
+    const vaultOutputs = tx.vout.filter(
+      (output: any) => output.scriptpubkey_address === btcConfig.VAULT_ADDRESS && 
+                      output.value >= this.MIN_AMOUNT
+    );
+    if (vaultOutputs.length !== 1) {
+      this.logger.info(`Invalid number of vault outputs in tx ${tx.txid}: ${vaultOutputs.length}`);
+      return false;
+    }
+
+    // Check if there's exactly one OP_RETURN output with valid EVM address
+    const opReturnOutputs = tx.vout.filter(
+      (output: any) => output.scriptpubkey_type === "op_return"
+    );
+    if (opReturnOutputs.length !== 1) {
+      this.logger.info(`Invalid number of OP_RETURN outputs in tx ${tx.txid}: ${opReturnOutputs.length}`);
+      return false;
+    }
+
+    const opReturnOutput = opReturnOutputs[0];
+    // scriptpubkey format: "6a14{20 bytes}"
+    // 6a is OP_RETURN
+    // 14 is the length (20 in decimal)
+    // followed by 20 bytes of data
+    const hexOpReturnData = opReturnOutput.scriptpubkey.slice(4); // Skip "6a14"
+    if (hexOpReturnData.length !== 40) { // 20 bytes = 40 hex characters
+      this.logger.info(`Invalid OP_RETURN data length in tx ${tx.txid}: ${hexOpReturnData.length}`);
+      return false;
+    }
+
+    // Verify the data is a valid hex string
+    if (!/^[0-9a-fA-F]{40}$/.test(hexOpReturnData)) {
+      this.logger.info(`Invalid OP_RETURN hex data in tx ${tx.txid}: ${hexOpReturnData}`);
+      return false;
+    }
+
+    return true;
+  }
+
   /**
    * Converts Satoshi to BTC
    * @private
@@ -510,6 +637,11 @@ class MonitorBtcSrv {
   }
 }
 
-// Create and start the monitor
-const monitor = new MonitorBtcSrv(300, 60000, 30000);
-monitor.start();
+// Create and start the monitor with configuration validation
+try {
+  const monitor = new MonitorBtcSrv(300, 60000, 30000);
+  monitor.start();
+} catch (error) {
+  console.error('Failed to start Bitcoin monitor service:', error);
+  process.exit(1);
+}

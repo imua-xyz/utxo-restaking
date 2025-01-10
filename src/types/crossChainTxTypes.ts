@@ -38,6 +38,9 @@ export const StakeMsgSchema = [
  * Interface for cross-chain transactions
  */
 export interface CrossChainTx {
+  /** Nonce of the transaction */
+  nonce: number;
+  
   /** Unique identifier: lowercase(txId-vout) */
   txTag: string;
 

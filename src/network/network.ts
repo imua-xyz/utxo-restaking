@@ -336,6 +336,24 @@ export async function getTransactionDetails(txid: string, baseUrl: string): Prom
 }
 
 /**
+ * Fetches the transaction index in its block using the merkle proof.
+ *
+ * @param {string} txid - The transaction ID to get the index for.
+ * @param {string} baseUrl - The base URL of the API endpoint.
+ * @returns {Promise<number>} A promise that resolves with the transaction index, or -1 if not found.
+ * @throws {Error} If fetching transaction index fails after all retries.
+ */
+export async function getTxIndexInBlock(txid: string, baseUrl: string): Promise<number> {
+  try {
+    const resp = await superagent.get(`${baseUrl}/tx/${txid}/merkle-proof`);
+    return resp.body.pos;
+  } catch (error) {
+    console.error(`Error getting tx index for ${txid}:`, error);
+    return -1;
+  }
+}
+
+/**
  * Creates a promise that resolves after a specified number of milliseconds.
  * This function can be used to introduce a delay in async functions.
  * @param {number} ms - The number of milliseconds to delay.
