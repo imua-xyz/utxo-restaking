@@ -850,14 +850,15 @@ export class CrossChainTxSrv {
 
       for (const tx of transactions) {
         try {
-          const btcTxTag = tx.tx_tag;
-          const txId = tx.tx_id.replace(/^0x/, "");
-          const requestId = ethers.zeroPadBytes(ethers.toUtf8Bytes(txId), 32);
+          const clientChainId = ClientChainId[ClientChain.BTC];
+          const requestNonce = Number(tx.tx_tag);
+          const bytes32BtcTxId = this.btcTxIdToBytes32(tx.tx_id);
 
           // Prepare the transaction data
           const data = this.utxoContract.interface.encodeFunctionData("markPegOutRequestProcessed", [
-            btcTxTag,
-            requestId,
+            clientChainId,
+            requestNonce,
+            bytes32BtcTxId,
           ]);
 
           const fromAddress = this.signatureExoSrv.getLocalWallet()?.address;
@@ -915,6 +916,34 @@ export class CrossChainTxSrv {
         stack: error instanceof Error ? error.stack : undefined,
       });
     }
+  }
+
+  /**
+   * Convert Bitcoin transaction ID to Ethereum bytes32 format
+   * @param btcTxId Bitcoin transaction ID (hex string)
+   * @returns Ethereum bytes32 formatted string
+   */
+  private btcTxIdToBytes32(btcTxId: string): string {
+    // Remove '0x' prefix if exists
+    const cleanTxId = btcTxId.replace("0x", "");
+
+    // Validate transaction ID length (should be 64 characters / 32 bytes)
+    if (cleanTxId.length !== 64) {
+      throw new Error("Invalid Bitcoin transaction ID length");
+    }
+
+    // Check if the string contains only valid hex characters
+    if (!/^[0-9a-fA-F]+$/.test(cleanTxId)) {
+      throw new Error("Invalid Bitcoin transaction ID format");
+    }
+
+    // Convert from Bitcoin's little-endian to Ethereum's big-endian format
+    // 1. Split into bytes (2 characters each)
+    // 2. Reverse the byte order
+    // 3. Join back together
+    const bytes32 = "0x" + cleanTxId.match(/.{2}/g)!.reverse().join("");
+
+    return bytes32;
   }
 
   /**
