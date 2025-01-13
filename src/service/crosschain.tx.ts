@@ -4,9 +4,9 @@ import { DBHelper } from "../utils/dbhelper";
 import { btcConfig, exoChainConfig } from "../config/config";
 import { SignatureExoSrv } from "./signature.exo";
 import {
+  calculateBtcTransactionId,
   execBtcPrincipalTransaction,
   execBtcRewardTransaction,
-  calculateBtcTransactionId,
 } from "../cubist/transaction";
 import { ClientChain, ClientChainId, CrossChainTx, StakeMsg, Status } from "../types/crossChainTxTypes";
 import utxoGatewayABI from "../abi/utxogateway.json";
@@ -279,8 +279,7 @@ export class CrossChainTxSrv {
   private async getNextInboundNonce(clientChain: ClientChain): Promise<number> {
     try {
       const cleintChainId = ClientChainId[clientChain];
-      const nonce = await this.utxoContract.nextInboundNonce(cleintChainId);
-      return nonce;
+      return await this.utxoContract.nextInboundNonce(cleintChainId);
     } catch (error) {
       this.logger.error("Error getting nextInboundNonce:", { clientChain, error });
       throw new Error("Failed to get nextInboundNonce");
@@ -320,11 +319,8 @@ export class CrossChainTxSrv {
     try {
       // Convert client chain enum to ID
       const clientChainId = ClientChainId[clientChain];
-
       // Call the contract method to get the nonce
-      const nonce = await this.utxoContract.outboundNonce(clientChainId);
-
-      return nonce;
+      return await this.utxoContract.outboundNonce(clientChainId);
     } catch (error) {
       // Log the error with context
       this.logger.error("Error getting outbound nonce:", {
@@ -941,9 +937,7 @@ export class CrossChainTxSrv {
     // 1. Split into bytes (2 characters each)
     // 2. Reverse the byte order
     // 3. Join back together
-    const bytes32 = "0x" + cleanTxId.match(/.{2}/g)!.reverse().join("");
-
-    return bytes32;
+    return "0x" + cleanTxId.match(/.{2}/g)!.reverse().join("");
   }
 
   /**
