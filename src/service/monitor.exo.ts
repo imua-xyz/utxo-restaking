@@ -1,11 +1,11 @@
 // src/services/monitor.exo.service.ts
 
-import { ethers } from "ethers";
-import { btcConfig, exoChainConfig } from "../config/config";
-import { DBHelper } from "../utils/dbhelper";
-import { utf8BytesToString, convertToBigDecimal } from "../utils/utf8Utils";
-import { createLogger } from "../utils/logger";
-import { ClientChain, EventData, Status } from "../types/crossChainTxTypes";
+import {ethers} from "ethers";
+import {btcConfig, exoChainConfig} from "../config/config";
+import {DBHelper} from "../utils/dbhelper";
+import {convertToBigDecimal, utf8BytesToString} from "../utils/utf8Utils";
+import {createLogger} from "../utils/logger";
+import {ClientChain, EventData, Status} from "../types/crossChainTxTypes";
 import utxoGatewayABI from "../abi/utxogateway.json";
 
 /**
@@ -752,8 +752,7 @@ class MonitorExoSrv {
    */
   private async getOutboundNonce(clientChainId: number): Promise<number> {
     try {
-      const nonce = await this.utxoContract.outboundNonce(clientChainId);
-      return nonce;
+      return await this.utxoContract.outboundNonce(clientChainId);
     } catch (error) {
       this.logger.error("Error getting outbound nonce:", {
         clientChainId,
