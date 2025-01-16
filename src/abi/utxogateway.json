@@ -6,6 +6,19 @@
   },
   {
     "type": "function",
+    "name": "APP_VERSION",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "BASIS_POINTS",
     "inputs": [],
     "outputs": [
@@ -240,6 +253,19 @@
   },
   {
     "type": "function",
+    "name": "appVersion",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "pure"
+  },
+  {
+    "type": "function",
     "name": "authorizedWitnessCount",
     "inputs": [],
     "outputs": [
@@ -431,6 +457,30 @@
   },
   {
     "type": "function",
+    "name": "getPegoutTxId",
+    "inputs": [
+      {
+        "name": "clientChainId",
+        "type": "uint8",
+        "internalType": "enum UTXOGatewayStorage.ClientChainID"
+      },
+      {
+        "name": "requestNonce",
+        "type": "uint64",
+        "internalType": "uint64"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "getTransactionExpiryTime",
     "inputs": [
       {
@@ -591,6 +641,30 @@
   },
   {
     "type": "function",
+    "name": "isPegoutRequestProcessed",
+    "inputs": [
+      {
+        "name": "clientChainId",
+        "type": "uint8",
+        "internalType": "enum UTXOGatewayStorage.ClientChainID"
+      },
+      {
+        "name": "requestNonce",
+        "type": "uint64",
+        "internalType": "uint64"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "bool",
+        "internalType": "bool"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "isValidOperatorAddress",
     "inputs": [
       {
@@ -607,6 +681,29 @@
       }
     ],
     "stateMutability": "pure"
+  },
+  {
+    "type": "function",
+    "name": "markPegOutRequestProcessed",
+    "inputs": [
+      {
+        "name": "clientChainId",
+        "type": "uint8",
+        "internalType": "enum UTXOGatewayStorage.ClientChainID"
+      },
+      {
+        "name": "requestNonce",
+        "type": "uint64",
+        "internalType": "uint64"
+      },
+      {
+        "name": "pegOutTxId",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
   },
   {
     "type": "function",
@@ -773,7 +870,31 @@
   },
   {
     "type": "function",
-    "name": "processNextPegOut",
+    "name": "pegOutTxIds",
+    "inputs": [
+      {
+        "name": "",
+        "type": "uint8",
+        "internalType": "enum UTXOGatewayStorage.ClientChainID"
+      },
+      {
+        "name": "",
+        "type": "uint64",
+        "internalType": "uint64"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "processNextPegOutRequest",
     "inputs": [
       {
         "name": "clientChainId",
@@ -783,7 +904,7 @@
     ],
     "outputs": [
       {
-        "name": "nextRequest",
+        "name": "nextPegOutRequest",
         "type": "tuple",
         "internalType": "struct UTXOGatewayStorage.PegOutRequest",
         "components": [
@@ -1486,24 +1607,49 @@
   },
   {
     "type": "event",
-    "name": "PegOutProcessed",
+    "name": "PegOutRequestProcessed",
     "inputs": [
       {
-        "name": "withdrawType",
-        "type": "uint8",
-        "indexed": true,
-        "internalType": "uint8"
-      },
-      {
-        "name": "clientChain",
+        "name": "clientChainId",
         "type": "uint8",
         "indexed": true,
         "internalType": "enum UTXOGatewayStorage.ClientChainID"
       },
       {
-        "name": "nonce",
+        "name": "requestNonce",
         "type": "uint64",
+        "indexed": true,
+        "internalType": "uint64"
+      },
+      {
+        "name": "pegOutTxId",
+        "type": "bytes32",
         "indexed": false,
+        "internalType": "bytes32"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "PegOutRequestProcessing",
+    "inputs": [
+      {
+        "name": "withdrawType",
+        "type": "uint8",
+        "indexed": false,
+        "internalType": "uint8"
+      },
+      {
+        "name": "clientChainId",
+        "type": "uint8",
+        "indexed": true,
+        "internalType": "enum UTXOGatewayStorage.ClientChainID"
+      },
+      {
+        "name": "requestNonce",
+        "type": "uint64",
+        "indexed": true,
         "internalType": "uint64"
       },
       {
@@ -1513,7 +1659,7 @@
         "internalType": "address"
       },
       {
-        "name": "clientChainAddress",
+        "name": "clientAddress",
         "type": "bytes",
         "indexed": false,
         "internalType": "bytes"
@@ -1523,25 +1669,6 @@
         "type": "uint256",
         "indexed": false,
         "internalType": "uint256"
-      }
-    ],
-    "anonymous": false
-  },
-  {
-    "type": "event",
-    "name": "PegOutRequestStatusUpdated",
-    "inputs": [
-      {
-        "name": "requestId",
-        "type": "bytes32",
-        "indexed": true,
-        "internalType": "bytes32"
-      },
-      {
-        "name": "newStatus",
-        "type": "uint8",
-        "indexed": false,
-        "internalType": "enum UTXOGatewayStorage.TxStatus"
       }
     ],
     "anonymous": false
@@ -1725,49 +1852,6 @@
   },
   {
     "type": "event",
-    "name": "WithdrawPrincipalCompleted",
-    "inputs": [
-      {
-        "name": "clientChainId",
-        "type": "uint8",
-        "indexed": true,
-        "internalType": "enum UTXOGatewayStorage.ClientChainID"
-      },
-      {
-        "name": "requestId",
-        "type": "bytes32",
-        "indexed": true,
-        "internalType": "bytes32"
-      },
-      {
-        "name": "withdrawerExoAddr",
-        "type": "address",
-        "indexed": true,
-        "internalType": "address"
-      },
-      {
-        "name": "withdrawerClientChainAddr",
-        "type": "bytes",
-        "indexed": false,
-        "internalType": "bytes"
-      },
-      {
-        "name": "amount",
-        "type": "uint256",
-        "indexed": false,
-        "internalType": "uint256"
-      },
-      {
-        "name": "updatedBalance",
-        "type": "uint256",
-        "indexed": false,
-        "internalType": "uint256"
-      }
-    ],
-    "anonymous": false
-  },
-  {
-    "type": "event",
     "name": "WithdrawPrincipalRequested",
     "inputs": [
       {
@@ -1781,49 +1865,6 @@
         "type": "uint64",
         "indexed": true,
         "internalType": "uint64"
-      },
-      {
-        "name": "withdrawerExoAddr",
-        "type": "address",
-        "indexed": true,
-        "internalType": "address"
-      },
-      {
-        "name": "withdrawerClientChainAddr",
-        "type": "bytes",
-        "indexed": false,
-        "internalType": "bytes"
-      },
-      {
-        "name": "amount",
-        "type": "uint256",
-        "indexed": false,
-        "internalType": "uint256"
-      },
-      {
-        "name": "updatedBalance",
-        "type": "uint256",
-        "indexed": false,
-        "internalType": "uint256"
-      }
-    ],
-    "anonymous": false
-  },
-  {
-    "type": "event",
-    "name": "WithdrawRewardCompleted",
-    "inputs": [
-      {
-        "name": "clientChainId",
-        "type": "uint8",
-        "indexed": true,
-        "internalType": "enum UTXOGatewayStorage.ClientChainID"
-      },
-      {
-        "name": "requestId",
-        "type": "bytes32",
-        "indexed": true,
-        "internalType": "bytes32"
       },
       {
         "name": "withdrawerExoAddr",
@@ -2049,6 +2090,28 @@
       },
       {
         "name": "requestId",
+        "type": "uint64",
+        "internalType": "uint64"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "RequestAlreadyProcessed",
+    "inputs": [
+      {
+        "name": "requestNonce",
+        "type": "uint64",
+        "internalType": "uint64"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "RequestNonceOutOfBounds",
+    "inputs": [
+      {
+        "name": "requestNonce",
         "type": "uint64",
         "internalType": "uint64"
       }

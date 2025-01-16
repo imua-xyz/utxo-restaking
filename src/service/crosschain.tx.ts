@@ -3,7 +3,11 @@ import { createLogger } from "../utils/logger";
 import { DBHelper } from "../utils/dbhelper";
 import { btcConfig, exoChainConfig } from "../config/config";
 import { SignatureExoSrv } from "./signature.exo";
-import { execBtcPrincipalTransaction, execBtcRewardTransaction } from "../cubist/transaction";
+import {
+  calculateBtcTransactionId,
+  execBtcPrincipalTransaction,
+  execBtcRewardTransaction,
+} from "../cubist/transaction";
 import { ClientChain, ClientChainId, CrossChainTx, StakeMsg, Status } from "../types/crossChainTxTypes";
 import utxoGatewayABI from "../abi/utxogateway.json";
 
@@ -83,7 +87,6 @@ export class CrossChainTxSrv {
     try {
       // Process pending transactions in parallel
       const results = await Promise.allSettled([
-        //TODO: comment for test.
         this.processWithTimeout(this.processDepositPendingTransactions.bind(this), "deposit"),
         this.processWithTimeout(this.processWithdrawPendingTransactions.bind(this), "withdraw"),
         this.processWithTimeout(this.processSuccessfulWithdraws.bind(this), "withdraw"),
@@ -275,8 +278,7 @@ export class CrossChainTxSrv {
   private async getNextInboundNonce(clientChain: ClientChain): Promise<number> {
     try {
       const cleintChainId = ClientChainId[clientChain];
-      const nonce = await this.utxoContract.nextInboundNonce(cleintChainId);
-      return nonce;
+      return await this.utxoContract.nextInboundNonce(cleintChainId);
     } catch (error) {
       this.logger.error("Error getting nextInboundNonce:", { clientChain, error });
       throw new Error("Failed to get nextInboundNonce");
@@ -316,11 +318,8 @@ export class CrossChainTxSrv {
     try {
       // Convert client chain enum to ID
       const clientChainId = ClientChainId[clientChain];
-
       // Call the contract method to get the nonce
-      const nonce = await this.utxoContract.outboundNonce(clientChainId);
-
-      return nonce;
+      return await this.utxoContract.outboundNonce(clientChainId);
     } catch (error) {
       // Log the error with context
       this.logger.error("Error getting outbound nonce:", {
@@ -339,18 +338,17 @@ export class CrossChainTxSrv {
    * @param {CrossChainTx} tx - The withdrawal transaction to process
    */
   private async processWithdrawTransaction(tx: CrossChainTx): Promise<void> {
-    this.logger.info("Processing withdraw transaction:", { txTag: tx.txTag });
+    this.logger.info("Enter processWithdrawTransaction:", { txTag: tx.txTag });
 
     try {
       if (tx.fromChain === ClientChain.EXO && tx.toChain === ClientChain.BTC) {
         await this.processExoToBtc(tx);
-        await this.updateTransactionStatus(tx.txTag, Status.Processing, "withdraw", "exo");
-        this.logger.info("Withdraw transaction is processing:", { txTag: tx.txTag });
+        this.logger.info("processWithdrawTransaction is processing:", { txTag: tx.txTag });
       } else {
         this.logger.error(`Unsupported chain combination for withdraw: ${tx.fromChain} to ${tx.toChain}`);
       }
     } catch (error) {
-      this.logger.error("Error processing withdraw transaction:", {
+      this.logger.error("Error in processWithdrawTransaction:", {
         txTag: tx.txTag,
         error: error instanceof Error ? { message: error.message, stack: error.stack } : { message: String(error) },
       });
@@ -388,7 +386,21 @@ export class CrossChainTxSrv {
     if (!exoTxVerified) {
       throw new Error("EXO transaction verification failed");
     }
-    await this.sendBtcTransaction(tx);
+    try {
+      // First process the PegOut request
+      // Only proceed to BTC transaction if this step succeeds
+      await this.processNextPegOutRequest(tx.toChain, Number(tx.txTag));
+
+      // If processNextPegOutRequest succeeds, proceed with BTC transaction
+      await this.sendBtcTransaction(tx);
+    } catch (error) {
+      this.logger.error("Error in processExoToBtc:", {
+        txTag: tx.txTag,
+        error: error instanceof Error ? error.message : "Unknown error",
+      });
+      // Re-throw the error to be handled by the caller
+      throw error;
+    }
   }
 
   /**
@@ -517,24 +529,63 @@ export class CrossChainTxSrv {
   /**
    * Sends a Bitcoin transaction based on the provided CrossChainTx object.
    * This method handles both principal and reward transactions.
-   *
+   * Sends BTC transaction with pre-calculation validation
+   * Compares predicted txid with actual broadcast txid
    * @param {CrossChainTx} tx - The cross-chain transaction object containing transaction details.
    * @returns {Promise<void>} A promise that resolves when the transaction is sent and stored successfully.
    * @throws {Error} If there's an error during the transaction process.
    */
   private async sendBtcTransaction(tx: CrossChainTx): Promise<void> {
-    this.logger.info("Sending BTC withdrawl transaction:", { txTag: tx.txTag });
+    this.logger.info("Initiating BTC withdrawal transaction:", { txTag: tx.txTag });
     try {
-      const btcTxId = await this.executeBtcTransaction(tx);
-      await this.storeBtcTransaction(tx.txTag, btcTxId, "withdraw");
-      await this.updateTransactionStatus(tx.txTag, Status.Processing, "withdraw", "exo");
-      this.logger.info("BTC transaction sent successfully:", { txTag: tx.txTag, btcTxId });
+      // Pre-calculate expected transaction ID
+      const predictedTxId = await calculateBtcTransactionId(tx);
+      this.logger.info("Predicted BTC transaction ID:", {
+        txTag: tx.txTag,
+        predictedTxId,
+      });
+      // Execute actual transaction
+      const broadcastTxId = await this.executeBtcTransaction(tx);
+      // Validate txid match for Native SegWit addresses
+      if (this.isNativeSegWitAddress(tx.fromAddress)) {
+        if (predictedTxId !== broadcastTxId) {
+          throw new Error(`Transaction ID mismatch. Predicted: ${predictedTxId}, Actual: ${broadcastTxId}`);
+        }
+        this.logger.info("Transaction ID validation successful", {
+          txTag: tx.txTag,
+          predictedTxId,
+          broadcastTxId,
+        });
+      }
+      // Store transaction details
+      await Promise.all([
+        this.storeBtcTransaction(tx.txTag, broadcastTxId, "withdraw"),
+        this.updateTransactionStatus(tx.txTag, Status.Processing, "withdraw", "exo"),
+      ]);
+      this.logger.info("BTC transaction completed successfully:", {
+        txTag: tx.txTag,
+        predictedTxId,
+        broadcastTxId,
+        status: Status.Processing,
+      });
     } catch (error) {
-      this.logger.error(
-        `Error sending Withdraw BTC transaction: txTag: ${tx.txTag}, the error is ${error instanceof Error ? error.message : String(error)}`,
-      );
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      this.logger.error("BTC withdrawal transaction failed:", {
+        txTag: tx.txTag,
+        error: errorMessage,
+        stack: error instanceof Error ? error.stack : undefined,
+      });
       throw error;
     }
+  }
+
+  /**
+   * Checks if address is Native SegWit
+   * @param address Bitcoin address to check
+   * @returns boolean indicating if address is Native SegWit
+   */
+  private isNativeSegWitAddress(address: string): boolean {
+    return address.startsWith("bc1q") || address.startsWith("tb1q");
   }
 
   /**
@@ -626,7 +677,6 @@ export class CrossChainTxSrv {
 
   /**
    * Retrieves the transaction IDs and tags of successful withdraw transactions.
-   *
    * @private
    * @returns {Promise<Array<{ tx_id: string, tx_tag: string }>>} An array of objects containing tx_id and tx_tag of successful transactions. Returns an empty array if an error occurs.
    */
@@ -635,13 +685,13 @@ export class CrossChainTxSrv {
       const sql = "SELECT tx_id, tx_tag FROM t_withdraw_btc_txs WHERE status = 'success'";
       const results = await DBHelper.queryMysql(sql);
 
-      this.logger.info(`Retrieved ${results.length} successful transactions`);
+      this.logger.info(`Retrieved ${results.length} successful withdraw transactions`);
       return results.map((result: { tx_id: string; tx_tag: string }) => ({
         tx_id: result.tx_id,
         tx_tag: result.tx_tag,
       }));
     } catch (error) {
-      this.logger.error("Error getting successful transactions:", {
+      this.logger.error("Error in getSuccessfulWithdrawTransactions:", {
         message: error instanceof Error ? error.message : String(error),
         stack: error instanceof Error ? error.stack : undefined,
       });
@@ -651,22 +701,157 @@ export class CrossChainTxSrv {
   }
 
   /**
+   * Process a single PegOut request for a specific client chain and nonce
+   * @param clientChain - The client chain object
+   * @param requestId - The request nonce number
+   */
+  public async processNextPegOutRequest(clientChain: ClientChain, requestId: number): Promise<void> {
+    try {
+      const clientChainId = ClientChainId[clientChain];
+      // Prepare contract call data for processNextPegOutRequest function
+      const data = this.utxoContract.interface.encodeFunctionData("processNextPegOutRequest", [clientChainId]);
+
+      // Get wallet address for transaction signing
+      const fromAddress = this.signatureExoSrv.getLocalWallet()?.address;
+      const toAddress = this.utxoContract.target;
+
+      // Estimate gas for the transaction
+      const gasEstimate = await this.exoProvider.estimateGas({
+        from: fromAddress,
+        to: toAddress,
+        data: data,
+      });
+
+      // Get current gas price from network
+      const feeData = await this.exoProvider.getFeeData();
+      const currentGasPrice = feeData.gasPrice;
+
+      // Construct transaction object with all necessary parameters
+      const txObject = {
+        from: fromAddress,
+        to: toAddress,
+        data: data,
+        gasLimit: gasEstimate,
+        gasPrice: currentGasPrice,
+      };
+
+      this.logger.info("Processing processNextPegOutRequest:", {
+        clientChainId,
+        requestId,
+        fromAddress,
+        contractAddress: toAddress,
+      });
+
+      // Sign the transaction with the local wallet
+      const signedTx = await this.signatureExoSrv.signTransaction(txObject);
+      this.logger.debug("Transaction signed successfully", {
+        signedTx: signedTx,
+        requestId,
+      });
+
+      // Broadcast the signed transaction to the network
+      const txResponse = await this.signatureExoSrv.sendTransaction(txObject);
+
+      // Wait for transaction confirmation
+      const receipt = await txResponse.wait();
+
+      // Get event signature hash and find matching event log
+      const eventSignature = "PegOutRequestProcessing(uint8,uint8,uint64,address,bytes,uint256)";
+      const eventTopic = ethers.id(eventSignature);
+      const event = receipt!.logs.find((log) => log.topics[0] === eventTopic);
+      if (event) {
+        // Parse the event log data
+        const parsedEvent = this.utxoContract.interface.parseLog({
+          topics: event.topics,
+          data: event.data,
+        });
+        // Convert parsed event data to PegOutRequest format
+        const processedRequest = {
+          withdrawType: Number(parsedEvent!.args[0]), // uint8 withdrawType
+          clientChainId: Number(parsedEvent!.args[1]), // ClientChainID clientChainId
+          requestNonce: Number(parsedEvent!.args[2]), // uint64 requestNonce
+          requester: parsedEvent!.args[3], // address requester
+          clientAddress: parsedEvent!.args[4], // bytes clientAddress
+          amount: BigInt(parsedEvent!.args[5]), // uint256 amount
+        };
+
+        // Verify that the processed request nonce matches the expected requestId
+        if (requestId !== processedRequest.requestNonce) {
+          this.logger.error("Request nonce mismatch:", {
+            expectedRequestId: requestId,
+            actualRequestNonce: processedRequest.requestNonce,
+            clientChainId,
+            txHash: receipt!.hash,
+          });
+          throw new Error(`Request nonce mismatch: expected ${requestId}, got ${processedRequest.requestNonce}`);
+        }
+
+        // Log successful processing of the request
+        this.logger.info("processNextPegOutRequest successfully:", {
+          clientChainId,
+          requestNonce: processedRequest.requestNonce,
+          requester: processedRequest.requester,
+          clientAddress: processedRequest.clientAddress,
+          amount: processedRequest.amount.toString(),
+          withdrawType: processedRequest.withdrawType,
+          txHash: receipt!.hash,
+        });
+      } else {
+        throw new Error("PegOutRequestProcessing event not found in transaction receipt");
+      }
+    } catch (error) {
+      // Handle specific error cases with appropriate logging
+      if (error instanceof Error) {
+        if (error.message.includes("RequestAlreadyProcessed")) {
+          this.logger.warn("Request already processed", {
+            clientChainId: ClientChainId[clientChain],
+            requestId,
+          });
+        }
+        if (error.message.includes("RequestNotFound")) {
+          this.logger.error("No pending request found", {
+            clientChainId: ClientChainId[clientChain],
+            requestId,
+          });
+        }
+        // Handle request nonce mismatch error specifically
+        if (error.message.includes("Request nonce mismatch")) {
+          this.logger.error("Request nonce mismatch error", {
+            clientChainId: ClientChainId[clientChain],
+            requestId,
+            error: error.message,
+          });
+        }
+      }
+
+      // Log general error information
+      this.logger.error("Error in processNextPegOutRequest:", {
+        clientChainId: ClientChainId[clientChain],
+        requestId,
+        error: error instanceof Error ? error.message : "Unknown error",
+      });
+      throw error;
+    }
+  }
+  /**
    * Processes successful withdraw transactions by calling the smart contract's processPegOut function.
-   *
    * @returns {Promise<void>}
    */
   public async processSuccessfulWithdraws(): Promise<void> {
     try {
       const transactions = await this.getSuccessfulWithdrawTransactions();
-
       for (const tx of transactions) {
         try {
-          const btcTxTag = tx.tx_tag;
-          const txId = tx.tx_id.replace(/^0x/, "");
-          const requestId = ethers.zeroPadBytes(ethers.toUtf8Bytes(txId), 32);
+          const clientChainId = ClientChainId[ClientChain.BTC];
+          const requestNonce = Number(tx.tx_tag);
+          const bytes32BtcTxId = this.btcTxIdToBytes32(tx.tx_id);
 
           // Prepare the transaction data
-          const data = this.utxoContract.interface.encodeFunctionData("processPegOut", [btcTxTag, requestId]);
+          const data = this.utxoContract.interface.encodeFunctionData("markPegOutRequestProcessed", [
+            clientChainId,
+            requestNonce,
+            bytes32BtcTxId,
+          ]);
 
           const fromAddress = this.signatureExoSrv.getLocalWallet()?.address;
           const toAddress = this.utxoContract.target;
@@ -708,7 +893,7 @@ export class CrossChainTxSrv {
             txHash: receipt?.hash,
           });
         } catch (error) {
-          this.logger.error("Error processing successful withdraw:", {
+          this.logger.error("Error in processSuccessfulWithdraws:", {
             txTag: tx.tx_tag,
             error: {
               message: error instanceof Error ? error.message : String(error),
@@ -723,6 +908,32 @@ export class CrossChainTxSrv {
         stack: error instanceof Error ? error.stack : undefined,
       });
     }
+  }
+
+  /**
+   * Convert Bitcoin transaction ID to Ethereum bytes32 format
+   * @param btcTxId Bitcoin transaction ID (hex string)
+   * @returns Ethereum bytes32 formatted string
+   */
+  private btcTxIdToBytes32(btcTxId: string): string {
+    // Remove '0x' prefix if exists
+    const cleanTxId = btcTxId.replace("0x", "");
+
+    // Validate transaction ID length (should be 64 characters / 32 bytes)
+    if (cleanTxId.length !== 64) {
+      throw new Error("Invalid Bitcoin transaction ID length");
+    }
+
+    // Check if the string contains only valid hex characters
+    if (!/^[0-9a-fA-F]+$/.test(cleanTxId)) {
+      throw new Error("Invalid Bitcoin transaction ID format");
+    }
+
+    // Convert from Bitcoin's little-endian to Ethereum's big-endian format
+    // 1. Split into bytes (2 characters each)
+    // 2. Reverse the byte order
+    // 3. Join back together
+    return "0x" + cleanTxId.match(/.{2}/g)!.reverse().join("");
   }
 
   /**
