@@ -22,6 +22,7 @@ export interface PegOutRequest {
   amount: bigint;
   withdrawType: number;
 }
+
 export interface StakeMsg {
   clientChainId: number; // ClientChainID
   clientAddress: Uint8Array | string; // The address of the depositor on the source chain
