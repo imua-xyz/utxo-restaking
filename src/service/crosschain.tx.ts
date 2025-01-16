@@ -87,7 +87,6 @@ export class CrossChainTxSrv {
     try {
       // Process pending transactions in parallel
       const results = await Promise.allSettled([
-        //TODO: comment for test.
         this.processWithTimeout(this.processDepositPendingTransactions.bind(this), "deposit"),
         this.processWithTimeout(this.processWithdrawPendingTransactions.bind(this), "withdraw"),
         this.processWithTimeout(this.processSuccessfulWithdraws.bind(this), "withdraw"),
@@ -687,13 +686,13 @@ export class CrossChainTxSrv {
       const sql = "SELECT tx_id, tx_tag FROM t_withdraw_btc_txs WHERE status = 'success'";
       const results = await DBHelper.queryMysql(sql);
 
-      this.logger.info(`Retrieved ${results.length} successful transactions`);
+      this.logger.info(`Retrieved ${results.length} successful withdraw transactions`);
       return results.map((result: { tx_id: string; tx_tag: string }) => ({
         tx_id: result.tx_id,
         tx_tag: result.tx_tag,
       }));
     } catch (error) {
-      this.logger.error("Error getting successful transactions:", {
+      this.logger.error("Error getting successful withdraw transactions:", {
         message: error instanceof Error ? error.message : String(error),
         stack: error instanceof Error ? error.stack : undefined,
       });
@@ -843,7 +842,6 @@ export class CrossChainTxSrv {
   public async processSuccessfulWithdraws(): Promise<void> {
     try {
       const transactions = await this.getSuccessfulWithdrawTransactions();
-
       for (const tx of transactions) {
         try {
           const clientChainId = ClientChainId[ClientChain.BTC];
@@ -897,7 +895,7 @@ export class CrossChainTxSrv {
             txHash: receipt?.hash,
           });
         } catch (error) {
-          this.logger.error("Error processing successful withdraw:", {
+          this.logger.error("Error in processSuccessfulWithdraws:", {
             txTag: tx.tx_tag,
             error: {
               message: error instanceof Error ? error.message : String(error),
