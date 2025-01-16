@@ -391,7 +391,7 @@ export class CrossChainTxSrv {
       // Only proceed to BTC transaction if this step succeeds
       await this.processNextPegOutRequest(tx.toChain, Number(tx.txTag));
 
-      // If processConsumePegOutRequest succeeds, proceed with BTC transaction
+      // If processNextPegOutRequest succeeds, proceed with BTC transaction
       await this.sendBtcTransaction(tx);
     } catch (error) {
       this.logger.error("Error in processExoToBtc:", {

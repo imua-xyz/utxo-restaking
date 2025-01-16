@@ -326,7 +326,6 @@ class BitcoinTransactionBuilder {
   private async signAndBroadcast(fromAddress: string): Promise<string> {
     // Create CubeSigner client
     const client = await createCubeSignerClientWithDefault(cubeSignerConfig.CUBE_SIGNER_TOKEN);
-
     if (!client) {
       throw new Error("Failed to create CubeSigner client");
     }
@@ -334,7 +333,6 @@ class BitcoinTransactionBuilder {
     // Get signing key
     const keys = await client.sessionKeys();
     const signingKey = keys.find((key) => key.materialId === fromAddress);
-
     if (!signingKey) {
       throw new Error(`No signing key found for address ${fromAddress}`);
     }
@@ -342,9 +340,9 @@ class BitcoinTransactionBuilder {
     // Sign transaction
     const signedTx = await signPsbtWithEndpoint(this.psbt, signingKey);
 
-    // Broadcast transaction
+    // Broadcast btc transaction
     const txid = await postTransaction(this.baseUrl, signedTx);
-    console.log(`Transaction broadcast successful. TXID: ${txid}`);
+    console.log(`broadcast btc transaction  successful. txid: ${txid}`);
 
     return txid;
   }
