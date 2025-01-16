@@ -338,17 +338,17 @@ export class CrossChainTxSrv {
    * @param {CrossChainTx} tx - The withdrawal transaction to process
    */
   private async processWithdrawTransaction(tx: CrossChainTx): Promise<void> {
-    this.logger.info("Processing withdraw transaction:", { txTag: tx.txTag });
+    this.logger.info("Enter processWithdrawTransaction:", { txTag: tx.txTag });
 
     try {
       if (tx.fromChain === ClientChain.EXO && tx.toChain === ClientChain.BTC) {
         await this.processExoToBtc(tx);
-        this.logger.info("Withdraw transaction is processing:", { txTag: tx.txTag });
+        this.logger.info("processWithdrawTransaction is processing:", { txTag: tx.txTag });
       } else {
         this.logger.error(`Unsupported chain combination for withdraw: ${tx.fromChain} to ${tx.toChain}`);
       }
     } catch (error) {
-      this.logger.error("Error processing withdraw transaction:", {
+      this.logger.error("Error in processWithdrawTransaction:", {
         txTag: tx.txTag,
         error: error instanceof Error ? { message: error.message, stack: error.stack } : { message: String(error) },
       });
@@ -677,7 +677,6 @@ export class CrossChainTxSrv {
 
   /**
    * Retrieves the transaction IDs and tags of successful withdraw transactions.
-   *
    * @private
    * @returns {Promise<Array<{ tx_id: string, tx_tag: string }>>} An array of objects containing tx_id and tx_tag of successful transactions. Returns an empty array if an error occurs.
    */
@@ -692,7 +691,7 @@ export class CrossChainTxSrv {
         tx_tag: result.tx_tag,
       }));
     } catch (error) {
-      this.logger.error("Error getting successful withdraw transactions:", {
+      this.logger.error("Error in getSuccessfulWithdrawTransactions:", {
         message: error instanceof Error ? error.message : String(error),
         stack: error instanceof Error ? error.stack : undefined,
       });
@@ -826,7 +825,7 @@ export class CrossChainTxSrv {
       }
 
       // Log general error information
-      this.logger.error("Error processing PegOut request:", {
+      this.logger.error("Error in processNextPegOutRequest:", {
         clientChainId: ClientChainId[clientChain],
         requestId,
         error: error instanceof Error ? error.message : "Unknown error",
@@ -836,7 +835,6 @@ export class CrossChainTxSrv {
   }
   /**
    * Processes successful withdraw transactions by calling the smart contract's processPegOut function.
-   *
    * @returns {Promise<void>}
    */
   public async processSuccessfulWithdraws(): Promise<void> {
