@@ -25,28 +25,31 @@ export interface PegOutRequest {
 
 export interface StakeMsg {
   clientChainId: number; // ClientChainID
+  nonce: number;
+  clientTxId: Uint8Array | string; // client chain tx id(bytes32)
   clientAddress: Uint8Array | string; // The address of the depositor on the source chain
   exocoreAddress: string; // The address of the depositor on the Exocore chain
   operator: string; // The operator to delegate to, would only deposit to exocore address if operator is empty
   amount: ethers.BigNumberish; // Deposit amount
-  nonce: number;
-  txTag: Uint8Array | string; // Lowercase(txid-vout)
 }
 
 export const StakeMsgSchema = [
   { name: "clientChainId", type: "uint8" },
+  { name: "nonce", type: "uint64" },
+  { name: "clientTxId", type: "bytes32" },
   { name: "clientAddress", type: "bytes" },
   { name: "exocoreAddress", type: "address" },
   { name: "operator", type: "string" },
   { name: "amount", type: "uint256" },
-  { name: "nonce", type: "uint64" },
-  { name: "txTag", type: "bytes" },
 ] as const;
 
 /**
  * Interface for cross-chain transactions
  */
 export interface CrossChainTx {
+  /** Nonce of the transaction */
+  nonce: bigint;
+  
   /** Unique identifier: lowercase(txId-vout) */
   txTag: string;
 
@@ -72,10 +75,10 @@ export interface CrossChainTx {
   vaultAddress: string;
 
   /** Transaction amount */
-  amount: string;
+  amount: bigint;
 
   /** Transaction fee */
-  fee: string;
+  fee: bigint;
 
   /** Transaction time */
   txTime: Date;

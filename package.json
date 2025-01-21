@@ -34,6 +34,7 @@
     "prettier": "^3.3.2",
     "superagent-mock": "^5.0.1",
     "ts-jest": "^29.1.4",
+    "ts-node": "^10.9.2",
     "typescript": "^5.4.5",
     "winston": "^3.13.0"
   },

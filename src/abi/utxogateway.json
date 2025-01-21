@@ -311,6 +311,30 @@
   },
   {
     "type": "function",
+    "name": "clientTxIdToNonce",
+    "inputs": [
+      {
+        "name": "",
+        "type": "uint8",
+        "internalType": "enum UTXOGatewayStorage.ClientChainID"
+      },
+      {
+        "name": "",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint64",
+        "internalType": "uint64"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "delegateTo",
     "inputs": [
       {
@@ -665,6 +689,30 @@
   },
   {
     "type": "function",
+    "name": "isStakeMsgProcessed",
+    "inputs": [
+      {
+        "name": "clientChainId",
+        "type": "uint8",
+        "internalType": "enum UTXOGatewayStorage.ClientChainID"
+      },
+      {
+        "name": "clientTxId",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "bool",
+        "internalType": "bool"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "isValidOperatorAddress",
     "inputs": [
       {
@@ -720,6 +768,30 @@
         "name": "",
         "type": "uint64",
         "internalType": "uint64"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "nonceToClientTxId",
+    "inputs": [
+      {
+        "name": "",
+        "type": "uint8",
+        "internalType": "enum UTXOGatewayStorage.ClientChainID"
+      },
+      {
+        "name": "",
+        "type": "uint64",
+        "internalType": "uint64"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "bytes32",
+        "internalType": "bytes32"
       }
     ],
     "stateMutability": "view"
@@ -963,6 +1035,16 @@
             "internalType": "enum UTXOGatewayStorage.ClientChainID"
           },
           {
+            "name": "nonce",
+            "type": "uint64",
+            "internalType": "uint64"
+          },
+          {
+            "name": "clientTxId",
+            "type": "bytes32",
+            "internalType": "bytes32"
+          },
+          {
             "name": "clientAddress",
             "type": "bytes",
             "internalType": "bytes"
@@ -981,16 +1063,6 @@
             "name": "amount",
             "type": "uint256",
             "internalType": "uint256"
-          },
-          {
-            "name": "nonce",
-            "type": "uint64",
-            "internalType": "uint64"
-          },
-          {
-            "name": "txTag",
-            "type": "bytes",
-            "internalType": "bytes"
           }
         ]
       },
@@ -1002,49 +1074,6 @@
     ],
     "outputs": [],
     "stateMutability": "nonpayable"
-  },
-  {
-    "type": "function",
-    "name": "processedClientChainTxs",
-    "inputs": [
-      {
-        "name": "",
-        "type": "uint8",
-        "internalType": "enum UTXOGatewayStorage.ClientChainID"
-      },
-      {
-        "name": "",
-        "type": "bytes",
-        "internalType": "bytes"
-      }
-    ],
-    "outputs": [
-      {
-        "name": "",
-        "type": "bool",
-        "internalType": "bool"
-      }
-    ],
-    "stateMutability": "view"
-  },
-  {
-    "type": "function",
-    "name": "processedTransactions",
-    "inputs": [
-      {
-        "name": "",
-        "type": "bytes32",
-        "internalType": "bytes32"
-      }
-    ],
-    "outputs": [
-      {
-        "name": "",
-        "type": "bool",
-        "internalType": "bool"
-      }
-    ],
-    "stateMutability": "view"
   },
   {
     "type": "function",
@@ -1099,6 +1128,16 @@
             "internalType": "enum UTXOGatewayStorage.ClientChainID"
           },
           {
+            "name": "nonce",
+            "type": "uint64",
+            "internalType": "uint64"
+          },
+          {
+            "name": "clientTxId",
+            "type": "bytes32",
+            "internalType": "bytes32"
+          },
+          {
             "name": "clientAddress",
             "type": "bytes",
             "internalType": "bytes"
@@ -1117,16 +1156,6 @@
             "name": "amount",
             "type": "uint256",
             "internalType": "uint256"
-          },
-          {
-            "name": "nonce",
-            "type": "uint64",
-            "internalType": "uint64"
-          },
-          {
-            "name": "txTag",
-            "type": "bytes",
-            "internalType": "bytes"
           }
         ]
       },
@@ -1176,6 +1205,16 @@
             "internalType": "enum UTXOGatewayStorage.ClientChainID"
           },
           {
+            "name": "nonce",
+            "type": "uint64",
+            "internalType": "uint64"
+          },
+          {
+            "name": "clientTxId",
+            "type": "bytes32",
+            "internalType": "bytes32"
+          },
+          {
             "name": "clientAddress",
             "type": "bytes",
             "internalType": "bytes"
@@ -1194,16 +1233,6 @@
             "name": "amount",
             "type": "uint256",
             "internalType": "uint256"
-          },
-          {
-            "name": "nonce",
-            "type": "uint64",
-            "internalType": "uint64"
-          },
-          {
-            "name": "txTag",
-            "type": "bytes",
-            "internalType": "bytes"
           }
         ]
       }
@@ -1490,10 +1519,10 @@
         "internalType": "enum UTXOGatewayStorage.ClientChainID"
       },
       {
-        "name": "txTag",
-        "type": "bytes",
+        "name": "clientTxId",
+        "type": "bytes32",
         "indexed": false,
-        "internalType": "bytes"
+        "internalType": "bytes32"
       },
       {
         "name": "depositorExoAddr",
@@ -1540,10 +1569,10 @@
     "name": "DepositProcessed",
     "inputs": [
       {
-        "name": "txTag",
-        "type": "bytes",
+        "name": "clientTxId",
+        "type": "bytes32",
         "indexed": false,
-        "internalType": "bytes"
+        "internalType": "bytes32"
       },
       {
         "name": "recipient",
@@ -2032,9 +2061,9 @@
     "name": "DepositFailed",
     "inputs": [
       {
-        "name": "txTag",
-        "type": "bytes",
-        "internalType": "bytes"
+        "name": "clientTxId",
+        "type": "bytes32",
+        "internalType": "bytes32"
       }
     ]
   },
