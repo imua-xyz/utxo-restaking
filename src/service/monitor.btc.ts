@@ -150,7 +150,6 @@ class MonitorBtcSrv {
   public async start(errInterval?: number, okInterval?: number): Promise<void> {
     if (errInterval) this.errInterval = errInterval;
     if (okInterval) this.okInterval = okInterval;
-    await this.init();
     this.runMonitoring()
       .then(() => {
         this.logger.info("Monitoring started successfully.");
@@ -616,6 +615,10 @@ class MonitorBtcSrv {
         this.logger.info("Monitoring has been stopped.");
         return;
       }
+
+      // Initialize state before each monitoring round
+      await this.init();
+
       // Perform monitoring operation
       await this.monitorTransactions(btcConfig.VAULT_ADDRESS);
 
