@@ -382,13 +382,13 @@ export class CrossChainTxSrv {
    */
   private async processExoToBtc(tx: CrossChainTx): Promise<void> {
     this.logger.info("Processing EXO to BTC transaction:", { txTag: tx.txTag });
-    const exoTxVerified = await this.verifyExoTransaction(tx);
-    if (!exoTxVerified) {
-      throw new Error("EXO transaction verification failed");
+    const isExoTxNonceValid = await this.verifyExoTxNonce(tx);
+    if (!isExoTxNonceValid) {
+      throw new Error(`EXO transaction nonce verification failed for txTag: ${tx.txTag}`);
     }
+
     try {
       // First process the PegOut request
-      // Only proceed to BTC transaction if this step succeeds
       await this.processNextPegOutRequest(tx.toChain, Number(tx.txTag));
 
       // If processNextPegOutRequest succeeds, proceed with BTC transaction
@@ -416,27 +416,39 @@ export class CrossChainTxSrv {
   }
 
   /**
-   * Verifies an EXO withdraw transaction is processed or not.
+   * Verifies an EXO withdraw transaction nonce is valid or not.
    * @private
    * @param {CrossChainTx} tx - The transaction to verify
-   * @returns {Promise<boolean>} Whether the transaction is verified
+   * @returns {Promise<boolean>} Whether the transaction nonce is valid
    */
-  private async verifyExoTransaction(tx: CrossChainTx): Promise<boolean> {
-    this.logger.info("Verifying EXO transaction:", { txTag: tx.txTag });
+  private async verifyExoTxNonce(tx: CrossChainTx): Promise<boolean> {
+    this.logger.info("Verifying EXO tx nonce:", { txTag: tx.txTag });
     try {
-      // Convert current outbound nonce to BigInt
-      const currentOutBoundNonce = await this.getOutboundNonce(tx.toChain);
-      const pendingNonceBigInt = BigInt(currentOutBoundNonce) + BigInt(1);
+      const currentNonce = await this.getOutboundNonce(tx.toChain);
+      const expectedNonce = BigInt(currentNonce) + BigInt(1);
+      const actualNonce = BigInt(tx.txTag);
 
-      // Convert txTag to BigInt
-      const txTagBigInt = BigInt(tx.txTag);
+      const isNonceValid = expectedNonce === actualNonce;
 
-      return pendingNonceBigInt === txTagBigInt;
+      if (!isNonceValid) {
+        this.logger.warn("Nonce mismatch:", {
+          txTag: tx.txTag,
+          expectedNonce: expectedNonce.toString(),
+          actualNonce: actualNonce.toString()
+        });
+      }
+
+      return isNonceValid;
+
     } catch (error) {
-      this.logger.error("Error comparing nonce:", { error });
+      this.logger.error("Failed to verify tx nonce:", {
+        txTag: tx.txTag,
+        error: error instanceof Error ? error.message : "Unknown error"
+      });
       return false;
     }
   }
+
 
   /**
    * Prepares the transaction data for a deposit transaction.
@@ -538,36 +550,20 @@ export class CrossChainTxSrv {
   private async sendBtcTransaction(tx: CrossChainTx): Promise<void> {
     this.logger.info("Initiating BTC withdrawal transaction:", { txTag: tx.txTag });
     try {
-      // Pre-calculate expected transaction ID
-      const predictedTxId = await calculateBtcTransactionId(tx);
-      this.logger.info("Predicted BTC transaction ID:", {
-        txTag: tx.txTag,
-        predictedTxId,
-      });
-      // Execute actual transaction
-      const broadcastTxId = await this.executeBtcTransaction(tx);
-      // Validate txid match for Native SegWit addresses
-      if (this.isNativeSegWitAddress(tx.fromAddress)) {
-        if (predictedTxId !== broadcastTxId) {
-          throw new Error(`Transaction ID mismatch. Predicted: ${predictedTxId}, Actual: ${broadcastTxId}`);
-        }
-        this.logger.info("Transaction ID validation successful", {
-          txTag: tx.txTag,
-          predictedTxId,
-          broadcastTxId,
+        // Execute the transaction directly
+        const broadcastTxId = await this.executeBtcTransaction(tx);
+
+        // Store transaction details
+        await Promise.all([
+            this.storeBtcTransaction(tx.txTag, broadcastTxId, "withdraw"),
+            this.updateTransactionStatus(tx.txTag, Status.Processing, "withdraw", "exo"),
+        ]);
+
+        this.logger.info("BTC transaction completed successfully:", {
+            txTag: tx.txTag,
+            broadcastTxId,
+            status: Status.Processing,
         });
-      }
-      // Store transaction details
-      await Promise.all([
-        this.storeBtcTransaction(tx.txTag, broadcastTxId, "withdraw"),
-        this.updateTransactionStatus(tx.txTag, Status.Processing, "withdraw", "exo"),
-      ]);
-      this.logger.info("BTC transaction completed successfully:", {
-        txTag: tx.txTag,
-        predictedTxId,
-        broadcastTxId,
-        status: Status.Processing,
-      });
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
       this.logger.error("BTC withdrawal transaction failed:", {
