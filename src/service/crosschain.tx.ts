@@ -426,14 +426,14 @@ export class CrossChainTxSrv {
     try {
       // Convert current outbound nonce to BigInt
       const currentOutBoundNonce = await this.getOutboundNonce(tx.toChain);
-      const currentNonceBigInt = BigInt(currentOutBoundNonce);
+      const pendingNonceBigInt = BigInt(currentOutBoundNonce) + BigInt(1);
 
       // Convert txTag to BigInt
       const txTagBigInt = BigInt(tx.txTag);
 
-      return currentNonceBigInt < txTagBigInt;
+      return pendingNonceBigInt === txTagBigInt;
     } catch (error) {
-      this.logger.error("Error comparing nonces:", { error });
+      this.logger.error("Error comparing nonce:", { error });
       return false;
     }
   }
