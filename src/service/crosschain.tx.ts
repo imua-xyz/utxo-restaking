@@ -49,7 +49,7 @@ export class CrossChainTxSrv {
     // Initialize Exocore provider and contract
     this.exoProvider = new ethers.JsonRpcProvider(exoChainConfig.EXOCORE_RPC);
     this.utxoContract = new ethers.Contract(exoChainConfig.CONTRACT_ADDRESS, utxoGatewayABI, this.exoProvider);
-    this.signatureExoSrv = new SignatureExoSrv(exoChainConfig.EXOCORE_RPC, true);
+    this.signatureExoSrv = new SignatureExoSrv(true);
 
     this.setupSignalHandlers();
     this.init();
@@ -434,21 +434,19 @@ export class CrossChainTxSrv {
         this.logger.warn("Nonce mismatch:", {
           txTag: tx.txTag,
           expectedNonce: expectedNonce.toString(),
-          actualNonce: actualNonce.toString()
+          actualNonce: actualNonce.toString(),
         });
       }
 
       return isNonceValid;
-
     } catch (error) {
       this.logger.error("Failed to verify tx nonce:", {
         txTag: tx.txTag,
-        error: error instanceof Error ? error.message : "Unknown error"
+        error: error instanceof Error ? error.message : "Unknown error",
       });
       return false;
     }
   }
-
 
   /**
    * Prepares the transaction data for a deposit transaction.
@@ -550,20 +548,20 @@ export class CrossChainTxSrv {
   private async sendBtcTransaction(tx: CrossChainTx): Promise<void> {
     this.logger.info("Initiating BTC withdrawal transaction:", { txTag: tx.txTag });
     try {
-        // Execute the transaction directly
-        const broadcastTxId = await this.executeBtcTransaction(tx);
+      // Execute the transaction directly
+      const broadcastTxId = await this.executeBtcTransaction(tx);
 
-        // Store transaction details
-        await Promise.all([
-            this.storeBtcTransaction(tx.txTag, broadcastTxId, "withdraw"),
-            this.updateTransactionStatus(tx.txTag, Status.Processing, "withdraw", "exo"),
-        ]);
+      // Store transaction details
+      await Promise.all([
+        this.storeBtcTransaction(tx.txTag, broadcastTxId, "withdraw"),
+        this.updateTransactionStatus(tx.txTag, Status.Processing, "withdraw", "exo"),
+      ]);
 
-        this.logger.info("BTC transaction completed successfully:", {
-            txTag: tx.txTag,
-            broadcastTxId,
-            status: Status.Processing,
-        });
+      this.logger.info("BTC transaction completed successfully:", {
+        txTag: tx.txTag,
+        broadcastTxId,
+        status: Status.Processing,
+      });
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
       this.logger.error("BTC withdrawal transaction failed:", {

@@ -10,7 +10,6 @@ import { Signer as CsEthersSigner } from "@cubist-labs/cubesigner-sdk-ethers-v6"
  * It now includes integration with CubeSigner for secure remote transaction signing.
  */
 export class SignatureExoSrv {
-  private readonly apiUrl: string;
   private readonly useLocalSigning: boolean;
   private localWallet: Wallet | null = null;
   private cubeSignerClient: cs.CubeSignerClient | null = null;
@@ -18,11 +17,9 @@ export class SignatureExoSrv {
 
   /**
    * Constructs the SignatureExoSrv.
-   * @param {string} apiUrl - The API URL for remote signing (not used for CubeSigner).
    * @param {boolean} [useLocalSigning=false] - Flag to use local signing.  If false, CubeSigner will be used.
    */
-  constructor(apiUrl: string, useLocalSigning: boolean = false) {
-    this.apiUrl = apiUrl;
+  constructor(useLocalSigning: boolean = false) {
     this.useLocalSigning = useLocalSigning;
     if (this.useLocalSigning) {
       this.initializeLocalWallet();
@@ -61,7 +58,7 @@ export class SignatureExoSrv {
     // Replace 'FROM_ADDRESS' with the actual address.
     const fromAddress = exoChainConfig.WITNESS_ADDRESS;
     if (!fromAddress) {
-        throw new Error("FROM_ADDRESS must be configured for use with CubeSigner.");
+      throw new Error("FROM_ADDRESS must be configured for use with CubeSigner.");
     }
     const provider = new ethers.JsonRpcProvider(exoChainConfig.EXOCORE_RPC);
     this.cubeSigner = new CsEthersSigner(fromAddress, this.cubeSignerClient, { provider });
@@ -75,14 +72,14 @@ export class SignatureExoSrv {
     return this.localWallet;
   }
 
-    /**
-     * Retrieves the CubeSigner Ethers.js signer instance.
-     *
-     * @returns {CsEthersSigner | null} The CubeSigner signer instance, or null if not initialized.
-     */
-    public getCubeSigner(): CsEthersSigner | null {
-        return this.cubeSigner;
-    }
+  /**
+   * Retrieves the CubeSigner Ethers.js signer instance.
+   *
+   * @returns {CsEthersSigner | null} The CubeSigner signer instance, or null if not initialized.
+   */
+  public getCubeSigner(): CsEthersSigner | null {
+    return this.cubeSigner;
+  }
 
   /**
    * Signs a transaction.  It either uses the local wallet or CubeSigner, depending on the constructor settings.
@@ -121,81 +118,62 @@ export class SignatureExoSrv {
     }
   }
 
-    /**
-     * Signs a transaction using CubeSigner.
-     * @param {TransactionRequest} txObject - The transaction object to sign.
-     * @returns {Promise<string>} A promise that resolves to the signed transaction.
-     * @throws {Error} If CubeSigner is not initialized or signing fails.
-     * @private
-     */
-    private async signCubeSignerTransaction(txObject: TransactionRequest): Promise<string> {
-        if (!this.cubeSigner) {
-            throw new Error("CubeSigner is not initialized");
-        }
-        try {
-            return await this.cubeSigner.signTransaction(txObject);
-        } catch (error) {
-            if (error instanceof Error) {
-                throw new Error(`Error signing transaction with CubeSigner: ${error.message}`);
-            } else {
-                throw new Error("Unknown error occurred during CubeSigner signing");
-            }
-        }
-    }
-
   /**
-   * Sends a transaction using the local wallet.  This method does *not* use CubeSigner, even if configured.
-   * @param {TransactionRequest} txObject - The transaction object to send.
-   * @returns {Promise<ethers.TransactionResponse>} A promise that resolves to the transaction response.
-   * @throws {Error} If the local wallet is not initialized or if the transaction fails.
+   * Signs a transaction using CubeSigner.
+   * @param {TransactionRequest} txObject - The transaction object to sign.
+   * @returns {Promise<string>} A promise that resolves to the signed transaction.
+   * @throws {Error} If CubeSigner is not initialized or signing fails.
+   * @private
    */
-  async sendTransaction(txObject: TransactionRequest): Promise<ethers.TransactionResponse> {
-    if (!this.localWallet) {
-      throw new Error("Local wallet is not initialized");
+  private async signCubeSignerTransaction(txObject: TransactionRequest): Promise<string> {
+    if (!this.cubeSigner) {
+      throw new Error("CubeSigner is not initialized");
     }
-
     try {
-      const tx = await this.localWallet.sendTransaction(txObject);
-      console.log(`Transaction sent: ${tx.hash}`);
-      return tx;
+      return await this.cubeSigner.signTransaction(txObject);
     } catch (error) {
       if (error instanceof Error) {
-        throw new Error(`Error sending transaction: ${error.message}`);
+        throw new Error(`Error signing transaction with CubeSigner: ${error.message}`);
       } else {
-        throw new Error("Unknown error occurred while sending transaction");
+        throw new Error("Unknown error occurred during CubeSigner signing");
       }
     }
   }
 
-    /**
-     * Sends a transaction using CubeSigner. This method bypasses the local wallet.
-     *
-     * @param {TransactionRequest} txObject - The transaction object to send.
-     * @returns {Promise<ethers.TransactionResponse>} A promise that resolves to the transaction response.
-     * @throws {Error} If CubeSigner is not initialized or sending fails.
-     */
-    async sendCubeSignerTransaction(txObject: TransactionRequest): Promise<ethers.TransactionResponse> {
+  /**
+   * Unified transaction sending method supporting both local and CubeSigner modes
+   * @param {TransactionRequest} txObject - The transaction object to send
+   * @returns {Promise<ethers.TransactionResponse>} Transaction response
+   * @throws {Error} When signer not initialized or transaction fails
+   */
+  async sendTransaction(txObject: TransactionRequest): Promise<ethers.TransactionResponse> {
+    try {
+      let response: ethers.TransactionResponse;
+
+      if (this.useLocalSigning) {
+        if (!this.localWallet) {
+          throw new Error("Local wallet is not initialized");
+        }
+        response = await this.localWallet.sendTransaction(txObject);
+      } else {
         if (!this.cubeSigner) {
           throw new Error("CubeSigner is not initialized");
         }
-        try {
-            const response = await this.cubeSigner.sendTransaction(txObject);
-            console.log(`Transaction sent: ${response.hash}`);
-            return response;
-        } catch (error) {
-            if (error instanceof Error) {
-                throw new Error(`Error sending transaction with CubeSigner: ${error.message}`);
-            } else {
-                throw new Error("Unknown error occurred while sending transaction with CubeSigner");
-            }
-        }
-    }
+        response = await this.cubeSigner.sendTransaction(txObject);
+      }
 
+      console.log(`Transaction sent: ${response.hash}`);
+      return response;
+    } catch (error) {
+      const prefix = this.useLocalSigning ? "Local" : "CubeSigner";
+      const message = error instanceof Error ? error.message : "Unknown error";
+      throw new Error(`${prefix} Wallet transaction failed: ${message}`);
+    }
+  }
 
   /**
    * Signs an StakeMsg using ABI encoding and the local wallet.
    * @param {StakeMsg} msg - The interchain message to be signed.
-   * @returns {
    * @returns {Promise<string>} A promise that resolves to the signature as a hexadecimal string.
    * @throws {Error} If the local wallet is not initialized.
    */
@@ -227,14 +205,13 @@ export class SignatureExoSrv {
   }
 
   /**
-    * Converts a signature string to a bytes string representation.
-    * This function ensures the signature is in the correct hexadecimal format and length.
-    *
-    * @param {string} signature - The signature string to convert.
-    * @returns {string} The signature as a bytes string.
-    * @throws {Error} If the signature format or length is invalid.
-    * @private
-    */
+   * Converts a signature string to a bytes string representation.
+   * This function ensures the signature is in the correct hexadecimal format and length.
+   * @param {string} signature - The signature string to convert.
+   * @returns {string} The signature as a bytes string.
+   * @throws {Error} If the signature format or length is invalid.
+   * @private
+   */
   private signatureToBytes(signature: string): string {
     // Ensure the signature is a valid hexadecimal string
     if (!ethers.isHexString(signature)) {
