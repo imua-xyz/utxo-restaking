@@ -4,7 +4,7 @@ x-service-template: &service-template
   build:
     context: .
     dockerfile: Dockerfile
-  env_file: ./.env
+  env_file: ./data/.env
   volumes:
     - ./src:/app/src
     - ./data/logs:/app/logs
@@ -88,7 +88,7 @@ services:
       MYSQL_USER: ${MYSQL_USER:-btcuser}
       MYSQL_PASSWORD: ${MYSQL_PASSWORD:-new_secure_password}
     volumes:
-      - ./src/sql/init:/docker-entrypoint-initdb.d
+      - ./data/sql/init:/docker-entrypoint-initdb.d
       - ./data/sql/mysql_data:/var/lib/mysql
     ports:
       - "${MYSQL_PORT:-3307}:3306"
