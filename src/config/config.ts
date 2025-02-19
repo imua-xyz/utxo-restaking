@@ -86,6 +86,14 @@ export const btcConfig = {
   get BTC_DECIMALS() {
     return parseInt(getEnv("BTC_DECIMALS", "8")!.trim(), 10);
   },
+
+  /**
+   * The minimum number of confirmations for Bitcoin transactions.
+   * Default is 6 if not specified in the environment.
+   */
+  get MIN_CONFIRMATIONS() {
+    return parseInt(getEnv("MIN_CONFIRMATIONS", "6")!.trim(), 10);
+  },
 };
 /**
  * Configuration for Bitcoin transfers.
