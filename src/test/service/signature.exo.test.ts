@@ -7,7 +7,6 @@ import { exoChainConfig } from "../../config/config";
 import { StakeMsg, StakeMsgSchema, ClientChain, ClientChainId } from "../../types/crossChainTxTypes";
 
 describe("SignatureExoSrv", () => {
-  const apiUrl = exoChainConfig.EXOCORE_RPC;
   let signatureExoSrv: SignatureExoSrv;
 
   afterAll(() => {
@@ -16,7 +15,7 @@ describe("SignatureExoSrv", () => {
 
   describe("Local signing", () => {
     beforeEach(() => {
-      signatureExoSrv = new SignatureExoSrv(apiUrl, true);
+      signatureExoSrv = new SignatureExoSrv(true);
     });
 
     it("should sign transaction locally", async () => {
@@ -42,7 +41,7 @@ describe("SignatureExoSrv", () => {
         operator: "",
         amount: ethers.parseEther("0.000049"),
         nonce: 1,
-        txTag: "8ce437d62108cfdd241a78761ef55630873ce075ec4ef3afe710a010bcc4e1b2-1",
+        clientTxId: "8ce437d62108cfdd241a78761ef55630873ce075ec4ef3afe710a010bcc4e1b2-1",
       };
 
       const signature = await signatureExoSrv.signMessageABI(msg);
@@ -77,7 +76,7 @@ describe("SignatureExoSrv", () => {
         operator: "",
         amount: ethers.parseEther("0.000039900000000000"),
         nonce: 1,
-        txTag: "7df677bced0faa1a2a7278bef0e044c261717657655f437b681cc066848f4937-1",
+        clientTxId: "7df677bced0faa1a2a7278bef0e044c261717657655f437b681cc066848f4937-1",
       };
 
       const signature = await signatureExoSrv.signMessageABI(msg);
@@ -107,7 +106,7 @@ describe("SignatureExoSrv", () => {
 
   describe("Remote signing", () => {
     beforeEach(() => {
-      signatureExoSrv = new SignatureExoSrv(apiUrl, false);
+      signatureExoSrv = new SignatureExoSrv(false);
     });
 
     it("should attempt to sign transaction remotely", async () => {
