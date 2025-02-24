@@ -358,7 +358,7 @@ export async function calculateBtcTransactionId(tx: CrossChainTx): Promise<strin
   const { calculatedTxid } = await builder.preCalculateTxid({
     fromAddress: tx.fromAddress || transferConfig.FROM_ADDRESS,
     toAddress: tx.toAddress || transferConfig.TO_ADDRESS,
-    amount: Math.floor(parseFloat(tx.amount) * 100000000),
+    amount: Number(tx.amount),
     dustThreshold: btcConfig.DUST_THRESHOLD,
   });
   return calculatedTxid;
@@ -374,7 +374,7 @@ export async function execBtcPrincipalTransaction(tx: CrossChainTx): Promise<str
   return await builder.buildTransaction({
     fromAddress: tx.fromAddress || transferConfig.FROM_ADDRESS,
     toAddress: tx.toAddress || transferConfig.TO_ADDRESS,
-    amount: Math.floor(parseFloat(tx.amount) * 100000000),
+    amount: Number(tx.amount),
     dustThreshold: btcConfig.DUST_THRESHOLD,
   });
 }
@@ -393,7 +393,7 @@ export async function execBtcRewardTransaction(tx: CrossChainTx): Promise<string
   return await builder.buildTransaction({
     fromAddress: btcConfig.REWARD_VAULT_ADDRESS,
     toAddress: tx.toAddress || transferConfig.TO_ADDRESS,
-    amount: Math.floor(parseFloat(tx.amount) * 100000000),
+    amount: Number(tx.amount),
     dustThreshold: btcConfig.DUST_THRESHOLD,
   });
 }

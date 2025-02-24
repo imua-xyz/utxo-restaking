@@ -51,6 +51,12 @@ export class CrossChainTxSrv {
     this.utxoContract = new ethers.Contract(exoChainConfig.CONTRACT_ADDRESS, utxoGatewayABI, this.exoProvider);
     this.signatureExoSrv = new SignatureExoSrv(true);
 
+    // Check witness authorization
+    this.checkWitnessAuthorization().catch(error => {
+      this.logger.error("Witness authorization check failed:", { error });
+      process.exit(1);
+    });
+
     this.setupSignalHandlers();
     this.init();
   }
@@ -138,10 +144,68 @@ export class CrossChainTxSrv {
    * @private
    */
   private async processDepositPendingTransactions(): Promise<void> {
-    const pendingTxs = await this.getDepositPendingTransactions();
-    pendingTxs.sort((a, b) => a.txTime.getTime() - b.txTime.getTime());
-    for (const tx of pendingTxs) {
-      await this.processDepositTransaction(tx);
+    try {
+      // Cache all pending stake messages first
+      const nextNonce = BigInt(await this.utxoContract.nextInboundNonce(ClientChainId.BTC));
+      if (nextNonce < 1) {
+        this.logger.error("next nonce is less than 1");
+        throw new Error("next nonce is less than 1");
+      }
+      const pendingTxs = await this.getDepositPendingTransactions(nextNonce - BigInt(1));
+      pendingTxs.forEach(tx => {
+        this.logger.info(`Pending transaction: ${tx.txTag}, nonce: ${tx.nonce}`);
+      });
+      if (pendingTxs.length === 0) return;
+
+      while (true) {
+        // Get latest nonce from contract
+        const nextNonce = BigInt(await this.utxoContract.nextInboundNonce(ClientChainId.BTC));
+        this.logger.info(`Next nonce to be processed: ${nextNonce}`);
+        
+        // Find matching stake message
+        const txToProcess = pendingTxs.find(tx => BigInt(tx.nonce) === nextNonce);
+        if (!txToProcess) {
+          this.logger.info(`No more messages to process for current nonce: ${nextNonce}`);
+          // No more messages to process for current nonce
+          break;
+        }
+        this.logger.info(`Processing transaction: ${txToProcess.txTag}, nonce: ${txToProcess.nonce}`);
+
+        let attempts = 0;
+        const retryDelay = 5000; // 5 seconds
+
+        while (true) {
+          try {
+            // Try to process the stake message
+            await this.processDepositTransaction(txToProcess);
+            const newNextNonce = await this.utxoContract.nextInboundNonce(ClientChainId.BTC);
+            if (newNextNonce <= nextNonce) {
+              throw new Error(`Stake message not processed: new next nonce still ${newNextNonce}, expected > ${nextNonce + BigInt(1)}`);
+            }
+            await this.updateTransactionStatus(txToProcess.txTag, Status.Success, "deposit", "btc");
+            break; // Success, move to next message
+          } catch (error) {
+            attempts++;
+            this.logger.warn(
+              `Failed to process stake message for nonce ${nextNonce}, attempt ${attempts}:`, 
+              error
+            );
+            
+            // Check if someone else processed it
+            const newNonce = await this.utxoContract.nextInboundNonce(ClientChainId.BTC);
+            if (newNonce > nextNonce) {
+              this.logger.info(`Nonce ${nextNonce} was processed by another witness`);
+              break; // Move to next message
+            }
+
+            // Wait before retry
+            await new Promise(resolve => setTimeout(resolve, retryDelay));
+          }
+        }
+      }
+    } catch (error) {
+      this.logger.error("Error in processPendingStakeMessages:", error);
+      throw error;
     }
   }
 
@@ -158,25 +222,27 @@ export class CrossChainTxSrv {
   }
 
   /**
-   * Retrieves all pending deposit transactions to the vault address from the database.
+   * Retrieves all pending deposit transactions to the vault address from the database, after the target nonce.
    * @private
    * @returns {Promise<CrossChainTx[]>} Array of pending deposit transactions to the vault
    */
-  private async getDepositPendingTransactions(): Promise<CrossChainTx[]> {
+  private async getDepositPendingTransactions(targetNonce: bigint): Promise<CrossChainTx[]> {
     try {
-      // SQL query to select pending transactions sent to the vault address
       const sql = `
-      SELECT *
-      FROM t_deposit_btc_txs
-      WHERE status = ?
-      AND vault_address = ?
-    `;
+        SELECT *
+        FROM t_deposit_btc_txs
+        WHERE nonce > ?
+        ORDER BY nonce ASC
+      `;
 
-      const params = [Status.Pending, btcConfig.VAULT_ADDRESS];
+      const params = [targetNonce];
       const rows = await DBHelper.queryMysql(sql, params);
       return this.mapDbRowsToDepositTx(rows);
     } catch (error) {
-      this.logger.error("Error getDepositPendingTransactions to vault:", { error });
+      this.logger.error("Error getDepositPendingTransactions:", { 
+        error,
+        targetNonce 
+      });
       return [];
     }
   }
@@ -213,6 +279,7 @@ export class CrossChainTxSrv {
    */
   private mapDbRowsToDepositTx(rows: any[]): CrossChainTx[] {
     return rows.map((row) => ({
+      nonce: row.nonce, // Map nonce to nonce
       txTag: row.tx_tag, // Map tx_tag to txTag
       txId: row.tx_id, // Map tx_id to txId
       vout: row.vout, // Directly assign vout
@@ -236,6 +303,7 @@ export class CrossChainTxSrv {
    */
   private mapDbRowsToWithdrawTx(rows: any[]): CrossChainTx[] {
     return rows.map((row) => ({
+      nonce: row.nonce, // Map nonce to nonce
       txTag: row.tx_tag, // Map tx_tag to txTag
       txId: row.tx_id, // Map tx_id to txId
       fromChain: row.from_chain, // Map from_chain to fromChain
@@ -258,17 +326,17 @@ export class CrossChainTxSrv {
    * @returns {Promise<StakeMsg>} The interchain message
    */
   private async convertToInterchainMsg(tx: CrossChainTx): Promise<StakeMsg> {
-    const nonce = this.isDebug ? 1 : await this.getNextInboundNonce(tx.fromChain);
     return {
       clientChainId: ClientChainId[tx.fromChain],
+      clientTxId: ethers.getBytes('0x' + tx.txId),
+      nonce: Number(tx.nonce),
       clientAddress: ethers.toUtf8Bytes(tx.fromAddress),
       exocoreAddress: tx.toAddress.toLowerCase(),
       operator: "",
-      amount: ethers.parseEther(tx.amount),
-      nonce: nonce,
-      txTag: ethers.toUtf8Bytes(tx.txTag),
+      amount: tx.amount,
     };
   }
+  
   /**
    * Gets the nextInboundNonce for a given address.
    * @private
@@ -296,7 +364,6 @@ export class CrossChainTxSrv {
     try {
       if (ClientChain[tx.fromChain] === ClientChain.BTC && ClientChain[tx.toChain] === ClientChain.EXO) {
         await this.processBtcToExo(tx);
-        await this.updateTransactionStatus(tx.txTag, Status.Processing, "deposit", "btc");
         this.logger.info("Deposit transaction is processing:", { txTag: tx.txTag });
       } else {
         this.logger.error(`Unsupported chain combination for deposit: ${tx.fromChain} to ${tx.toChain}`);
@@ -429,7 +496,6 @@ export class CrossChainTxSrv {
       const actualNonce = BigInt(tx.txTag);
 
       const isNonceValid = expectedNonce === actualNonce;
-
       if (!isNonceValid) {
         this.logger.warn("Nonce mismatch:", {
           txTag: tx.txTag,
@@ -447,6 +513,7 @@ export class CrossChainTxSrv {
       return false;
     }
   }
+
 
   /**
    * Prepares the transaction data for a deposit transaction.
@@ -522,6 +589,10 @@ export class CrossChainTxSrv {
 
       // 9. Store exocore transaction in db
       await this.storeExocoreTransaction(tx.txTag, receipt!, data);
+
+      if (!receipt || !receipt.status) {
+        throw new Error("Transaction failed");
+      }
 
       this.logger.info("sendExoTransaction: sent successfully:", { txTag: tx.txTag, txHash: receipt?.hash });
     } catch (error) {
@@ -1306,19 +1377,77 @@ export class CrossChainTxSrv {
       this.logger.info("Received SIGTERM. Gracefully shutting down.");
       this.stop();
     });
+
+    // Add SIGQUIT handler
+    process.on("SIGQUIT", () => {
+      this.logger.info("Received SIGQUIT. Gracefully shutting down.");
+      this.stop();
+    });
+
+    // Handle uncaught exceptions
+    process.on('uncaughtException', (error) => {
+      this.logger.error('Uncaught Exception:', error);
+      this.stop();
+    });
+
+    // Handle unhandled promise rejections
+    process.on('unhandledRejection', (reason, promise) => {
+      this.logger.error('Unhandled Rejection at:', promise, 'reason:', reason);
+      this.stop();
+    });
   }
 
   /**
    * Stops the CrossChainTxSrv.
+   * Cleans up resources and ensures graceful shutdown.
    * @public
    */
   public stop(): void {
-    this.isMonitoringActive = false;
-    if (this.timer) {
-      clearTimeout(this.timer);
-      this.timer = null;
+    try {
+      // Stop monitoring
+      this.isMonitoringActive = false;
+
+      // Clear any pending timers
+      if (this.timer) {
+        clearTimeout(this.timer);
+        this.timer = null;
+      }
+
+      // Close provider connection if it exists
+      if (this.exoProvider) {
+        this.exoProvider.destroy();
+      }
+
+      // Remove contract listeners if any
+      if (this.utxoContract) {
+        this.utxoContract.removeAllListeners();
+      }
+
+      this.logger.info("CrossChainTxSrv stopped successfully");
+
+      // Add a small delay to ensure logs are written and connections are closed
+      setTimeout(() => {
+        process.exit(0);
+      }, 1000);
+
+    } catch (error) {
+      this.logger.error("Error during shutdown:", error);
+      // Force exit after error
+      setTimeout(() => {
+        process.exit(1);
+      }, 1000);
     }
-    this.logger.info("CrossChainTxSrv stopped");
+  }
+
+  private async checkWitnessAuthorization(): Promise<void> {
+    const witnessAddr = exoChainConfig.WITNESS_ADDRESS;
+    const isAuthorized = await this.utxoContract.authorizedWitnesses(witnessAddr);
+    
+    if (!isAuthorized) {
+      throw new Error(`Witness address ${witnessAddr} is not authorized`);
+    }
+    
+    this.logger.info("Witness authorization confirmed:", { address: witnessAddr });
   }
 }
 

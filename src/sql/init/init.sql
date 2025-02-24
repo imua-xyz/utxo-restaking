@@ -5,7 +5,7 @@ CREATE DATABASE IF NOT EXISTS btc_monitor;
 USE btc_monitor;
 
 -- Create user with mysql_native_password authentication
-CREATE USER IF NOT EXISTS 'btcuser'@'%' IDENTIFIED WITH mysql_native_password BY 'new_secure_password';
+CREATE USER IF NOT EXISTS 'btcuser'@'%' IDENTIFIED BY 'new_secure_password';
 
 -- Grant all privileges to the new user
 GRANT ALL PRIVILEGES ON btc_monitor.* TO 'btcuser'@'%';
@@ -22,6 +22,7 @@ SET FOREIGN_KEY_CHECKS = 0;
 DROP TABLE IF EXISTS `t_deposit_btc_txs`;
 CREATE TABLE `t_deposit_btc_txs` (
     `id` INT AUTO_INCREMENT PRIMARY KEY,
+    `nonce` BIGINT UNSIGNED NOT NULL,
     `tx_tag` VARCHAR(255) NOT NULL,
     `tx_id` VARCHAR(255) NOT NULL,
     `vout` INT NOT NULL,
@@ -30,12 +31,13 @@ CREATE TABLE `t_deposit_btc_txs` (
     `from_address` VARCHAR(255) NOT NULL,
     `to_address` VARCHAR(255) NOT NULL,
     `vault_address` VARCHAR(255) NOT NULL,
-    `amount` DECIMAL(65, 18) NOT NULL,
-    `fee` DECIMAL(65, 18) NOT NULL,
+    `amount` BIGINT UNSIGNED NOT NULL,  -- in satoshis
+    `fee` BIGINT UNSIGNED NOT NULL,     -- in satoshis
     `tx_time` DATETIME NOT NULL,
     `status` ENUM('pending', 'processing','success', 'failed') NOT NULL,
     `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY `idx_nonce` (`nonce`),
     UNIQUE KEY `idx_tx_tag` (`tx_tag`),
     UNIQUE KEY `idx_tx_id_vout` (`tx_id`, `vout`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -45,6 +47,7 @@ CREATE TABLE `t_deposit_btc_txs` (
 DROP TABLE IF EXISTS `t_deposit_exo_txs`;
 CREATE TABLE `t_deposit_exo_txs` (
     `id` INT NOT NULL AUTO_INCREMENT,
+    `nonce` BIGINT UNSIGNED NOT NULL,
     `tx_id` VARCHAR(255) NOT NULL,
     `tx_tag` VARCHAR(255) NOT NULL,
     `tx_data` TEXT NOT NULL,
@@ -53,6 +56,7 @@ CREATE TABLE `t_deposit_exo_txs` (
     `updated_at` TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (`id`),
+    UNIQUE KEY `idx_nonce` (`nonce`),
     UNIQUE KEY `idx_tx_id` (`tx_id`),
     UNIQUE KEY `idx_tx_tag` (`tx_tag`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -62,6 +66,7 @@ CREATE TABLE `t_deposit_exo_txs` (
 DROP TABLE IF EXISTS `t_withdraw_exo_txs`;
 CREATE TABLE `t_withdraw_exo_txs` (
     `id` INT AUTO_INCREMENT PRIMARY KEY,
+    `nonce` BIGINT UNSIGNED NOT NULL,
     `tx_tag` VARCHAR(255) NOT NULL,
     `tx_id` VARCHAR(255) NOT NULL,
     `from_chain` VARCHAR(50) NOT NULL,
@@ -75,6 +80,7 @@ CREATE TABLE `t_withdraw_exo_txs` (
     `type` ENUM('undefined','pricipal', 'reward') NOT NULL,
     `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY `idx_nonce` (`nonce`),
     UNIQUE KEY `idx_tx_tag` (`tx_tag`),
     UNIQUE KEY `idx_tx_id` (`tx_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -84,6 +90,7 @@ CREATE TABLE `t_withdraw_exo_txs` (
 DROP TABLE IF EXISTS `t_withdraw_btc_txs`;
 CREATE TABLE `t_withdraw_btc_txs` (
     `id` INT AUTO_INCREMENT PRIMARY KEY,
+    `nonce` BIGINT UNSIGNED NOT NULL,
     `tx_tag` VARCHAR(255) NOT NULL,
     `tx_id` VARCHAR(255) NOT NULL,
     `tx_time` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -91,6 +98,7 @@ CREATE TABLE `t_withdraw_btc_txs` (
     `type` ENUM('undefined','principal', 'reward') NOT NULL,
     `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY `idx_nonce` (`nonce`),
     UNIQUE KEY `idx_tx_tag` (`tx_tag`),
     UNIQUE KEY `idx_tx_id` (`tx_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
