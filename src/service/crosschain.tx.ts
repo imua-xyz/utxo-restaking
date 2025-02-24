@@ -15,7 +15,7 @@ import utxoGatewayABI from "../abi/utxogateway.json";
  * CrossChainTxSrv
  *
  * This service handles cross-chain transactions between Bitcoin and Imua.
- * It processes both deposit (BTC to EXO) and withdrawal (EXO to BTC) transactions.
+ * It processes both deposit (BTC to IMUA) and withdrawal (IMUA to BTC) transactions.
  * The service runs in a loop, periodically checking for and processing pending transactions.
  * It includes error handling and timeout mechanisms to ensure robust operation.
  */
@@ -362,7 +362,7 @@ export class CrossChainTxSrv {
     this.logger.info("Processing deposit transaction:", { txTag: tx.txTag });
 
     try {
-      if (ClientChain[tx.fromChain] === ClientChain.BTC && ClientChain[tx.toChain] === ClientChain.EXO) {
+      if (ClientChain[tx.fromChain] === ClientChain.BTC && ClientChain[tx.toChain] === ClientChain.IMUA) {
         await this.processBtcToExo(tx);
         this.logger.info("Deposit transaction is processing:", { txTag: tx.txTag });
       } else {
@@ -408,7 +408,7 @@ export class CrossChainTxSrv {
     this.logger.info("Enter processWithdrawTransaction:", { txTag: tx.txTag });
 
     try {
-      if (tx.fromChain === ClientChain.EXO && tx.toChain === ClientChain.BTC) {
+      if (tx.fromChain === ClientChain.IMUA && tx.toChain === ClientChain.BTC) {
         await this.processExoToBtc(tx);
         this.logger.info("processWithdrawTransaction is processing:", { txTag: tx.txTag });
       } else {
@@ -425,12 +425,12 @@ export class CrossChainTxSrv {
   }
 
   /**
-   * Processes a BTC to EXO transaction.
+   * Processes a BTC to IMUA transaction.
    * @private
    * @param {CrossChainTx} tx - The transaction to process
    */
   private async processBtcToExo(tx: CrossChainTx): Promise<void> {
-    this.logger.info("Processing BTC to EXO transaction:", { txTag: tx.txTag });
+    this.logger.info("Processing BTC to IMUA transaction:", { txTag: tx.txTag });
 
     const btcTxVerified = await this.verifyBtcTransaction(tx);
     if (!btcTxVerified) {
@@ -443,15 +443,15 @@ export class CrossChainTxSrv {
   }
 
   /**
-   * Processes an EXO to BTC transaction.
+   * Processes an IMUA to BTC transaction.
    * @private
    * @param {CrossChainTx} tx - The transaction to process
    */
   private async processExoToBtc(tx: CrossChainTx): Promise<void> {
-    this.logger.info("Processing EXO to BTC transaction:", { txTag: tx.txTag });
+    this.logger.info("Processing IMUA to BTC transaction:", { txTag: tx.txTag });
     const isExoTxNonceValid = await this.verifyExoTxNonce(tx);
     if (!isExoTxNonceValid) {
-      throw new Error(`EXO transaction nonce verification failed for txTag: ${tx.txTag}`);
+      throw new Error(`IMUA transaction nonce verification failed for txTag: ${tx.txTag}`);
     }
 
     try {
@@ -483,13 +483,13 @@ export class CrossChainTxSrv {
   }
 
   /**
-   * Verifies an EXO withdraw transaction nonce is valid or not.
+   * Verifies an IMUA withdraw transaction nonce is valid or not.
    * @private
    * @param {CrossChainTx} tx - The transaction to verify
    * @returns {Promise<boolean>} Whether the transaction nonce is valid
    */
   private async verifyExoTxNonce(tx: CrossChainTx): Promise<boolean> {
-    this.logger.info("Verifying EXO tx nonce:", { txTag: tx.txTag });
+    this.logger.info("Verifying IMUA tx nonce:", { txTag: tx.txTag });
     try {
       const currentNonce = await this.getOutboundNonce(tx.toChain);
       const expectedNonce = BigInt(currentNonce) + BigInt(1);
@@ -538,12 +538,12 @@ export class CrossChainTxSrv {
   }
 
   /**
-   * Sends an EXO transaction.
+   * Sends an IMUA transaction.
    * @private
    * @param {CrossChainTx} tx - The transaction to send
    */
   private async sendExoTransaction(tx: CrossChainTx): Promise<void> {
-    this.logger.info("Sending EXO transaction:", { txTag: tx.txTag });
+    this.logger.info("Sending IMUA transaction:", { txTag: tx.txTag });
 
     try {
       // 1. Prepare the transaction data
@@ -596,7 +596,7 @@ export class CrossChainTxSrv {
 
       this.logger.info("sendExoTransaction: sent successfully:", { txTag: tx.txTag, txHash: receipt?.hash });
     } catch (error) {
-      this.logger.error("Error sending Deposit EXO transaction:", {
+      this.logger.error("Error sending Deposit IMUA transaction:", {
         txTag: tx.txTag,
         error: {
           message: error instanceof Error ? error.message : String(error),

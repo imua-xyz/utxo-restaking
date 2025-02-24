@@ -492,7 +492,7 @@ export async function getBlockHeader(blockHash: string, baseUrl: string): Promis
  * @param {any} tx - The transaction to submit.
  * @param {any} proof - The proof for the transaction.
  * @param {string} opReturn - The OP_RETURN data.
- * @param {string} imuaAddress - The EXO address.
+ * @param {string} imuaAddress - The IMUA address.
  * @returns {Promise<void>} A promise that resolves when the submission is complete.
  * @throws {Error} If submitting to the cross-chain bridge fails.
  */

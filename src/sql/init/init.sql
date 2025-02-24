@@ -43,7 +43,7 @@ CREATE TABLE `t_deposit_btc_txs` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Table: t_deposit_imua_txs
--- Purpose: Stores information about EXO deposit transactions
+-- Purpose: Stores information about IMUA deposit transactions
 DROP TABLE IF EXISTS `t_deposit_imua_txs`;
 CREATE TABLE `t_deposit_imua_txs` (
     `id` INT NOT NULL AUTO_INCREMENT,
@@ -62,7 +62,7 @@ CREATE TABLE `t_deposit_imua_txs` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Table: t_withdraw_imua_txs
--- Purpose: Stores information about EXO withdrawal transactions
+-- Purpose: Stores information about IMUA withdrawal transactions
 DROP TABLE IF EXISTS `t_withdraw_imua_txs`;
 CREATE TABLE `t_withdraw_imua_txs` (
     `id` INT AUTO_INCREMENT PRIMARY KEY,
@@ -114,7 +114,7 @@ CREATE TABLE `t_processed_txs` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Table: t_scanned_imua_blocks
--- Purpose: Tracks the last scanned EXO block to resume scanning from the correct point
+-- Purpose: Tracks the last scanned IMUA block to resume scanning from the correct point
 DROP TABLE IF EXISTS `t_scanned_imua_blocks`;
 CREATE TABLE `t_scanned_imua_blocks` (
     `id` INT AUTO_INCREMENT PRIMARY KEY,

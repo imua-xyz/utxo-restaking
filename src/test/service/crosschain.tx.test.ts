@@ -36,7 +36,7 @@ describe("CrossChainTxSrv", () => {
     txTag: "b2c4366e29da536bd1ca5ac1790ba1d3a5e706a2b5e2674dee2678a669432ffc-3",
     txId: "b2c4366e29da536bd1ca5ac1790ba1d3a5e706a2b5e2674dee2678a669432ffc",
     fromChain: ClientChain.BTC,
-    toChain: ClientChain.EXO,
+    toChain: ClientChain.IMUA,
     fromAddress: "tb1pdwf5ar0kxr2sdhxw28wqhjwzynzlkdrqlgx8ju3sr02hkldqmlfspm0mmh",
     toAddress: "tb1qqytgqkzvg48p700s46n57wfgaf04h7ca5m03qcschaawv9qqw2vsp67ku4",
     vaultAddress: "tb1qpgk5kcsyh5vem49n4dsw8r7x20s42w0p27p0km",
@@ -76,7 +76,7 @@ describe("CrossChainTxSrv", () => {
   });
 
   describe("processDepositTransaction", () => {
-    it("should process BTC to EXO transaction", async () => {
+    it("should process BTC to IMUA transaction", async () => {
       const mockTx = createMockTx();
 
       jest.spyOn(crossChainTxSrv as any, "processBtcToExo").mockResolvedValue(undefined);
@@ -94,7 +94,7 @@ describe("CrossChainTxSrv", () => {
     });
 
     it("should handle unsupported chain combinations", async () => {
-      const mockTx = createMockTx({ fromChain: ClientChain.EXO, toChain: ClientChain.BTC });
+      const mockTx = createMockTx({ fromChain: ClientChain.IMUA, toChain: ClientChain.BTC });
 
       jest.spyOn(crossChainTxSrv as any, "updateTransactionStatus").mockResolvedValue(undefined);
 
@@ -110,7 +110,7 @@ describe("CrossChainTxSrv", () => {
   });
 
   describe("processBtcToExo", () => {
-    it("should process BTC to EXO transaction successfully", async () => {
+    it("should process BTC to IMUA transaction successfully", async () => {
       const mockTx = createMockTx();
 
       jest.spyOn(crossChainTxSrv as any, "verifyBtcTransaction").mockResolvedValue(true);
@@ -134,7 +134,7 @@ describe("CrossChainTxSrv", () => {
   });
 
   describe("sendExoTransaction", () => {
-    it("should send EXO transaction successfully", async () => {
+    it("should send IMUA transaction successfully", async () => {
       const mockTx = createMockTx();
 
       const mockSignedTx = "signedTx";
@@ -155,7 +155,7 @@ describe("CrossChainTxSrv", () => {
       expect((crossChainTxSrv as any).storeImuaTransaction).toHaveBeenCalled();
     });
 
-    it("should handle errors during EXO transaction sending", async () => {
+    it("should handle errors during IMUA transaction sending", async () => {
       const mockTx = createMockTx();
 
       jest.spyOn(crossChainTxSrv as any, "prepareDepositTransactionData").mockRejectedValue(new Error("Prepare error"));

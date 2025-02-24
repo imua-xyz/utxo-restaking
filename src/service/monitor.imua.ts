@@ -710,7 +710,7 @@ class MonitorExoSrv {
         [
           eventData.requestId,
           eventData.txId,
-          ClientChain.EXO,
+          ClientChain.IMUA,
           ClientChain.BTC,
           btcConfig.VAULT_ADDRESS,
           eventData.withdrawerClientChainAddr,
@@ -763,7 +763,7 @@ class MonitorExoSrv {
   }
 
   /**
-   * Checks if an EXO transaction has been processed by comparing nonces
+   * Checks if an IMUA transaction has been processed by comparing nonces
    * @private
    * @param {string} requestId - The transaction request ID to check
    * @param {number} clientChainId - The destination client chain ID

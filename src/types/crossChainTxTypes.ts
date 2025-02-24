@@ -3,13 +3,13 @@
 import { ethers } from "ethers";
 
 export enum ClientChain {
-  EXO = "EXO",
+  IMUA = "IMUA",
   BTC = "BTC",
   DOGE = "DOGE",
 }
 
 export const ClientChainId: Record<ClientChain, number> = {
-  [ClientChain.EXO]: 0,
+  [ClientChain.IMUA]: 0,
   [ClientChain.BTC]: 1,
   [ClientChain.DOGE]: 2,
 } as const;

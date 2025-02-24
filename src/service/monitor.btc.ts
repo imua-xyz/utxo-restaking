@@ -450,7 +450,7 @@ class MonitorBtcSrv {
           txId: tx.txid,
           vout: vout,
           fromChain: ClientChain.BTC,
-          toChain: ClientChain.EXO,
+          toChain: ClientChain.IMUA,
           fromAddress: tx.vin[0].prevout.scriptpubkey_address,
           toAddress: `0x${hexOpReturnData}`, // Use hex string directly with '0x` prefix
           vaultAddress: btcConfig.VAULT_ADDRESS,
