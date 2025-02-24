@@ -32,6 +32,7 @@ describe("CrossChainTxSrv", () => {
   });
 
   const createMockTx = (overrides: Partial<CrossChainTx> = {}): CrossChainTx => ({
+    nonce:1n,
     txTag: "b2c4366e29da536bd1ca5ac1790ba1d3a5e706a2b5e2674dee2678a669432ffc-3",
     txId: "b2c4366e29da536bd1ca5ac1790ba1d3a5e706a2b5e2674dee2678a669432ffc",
     fromChain: ClientChain.BTC,
@@ -39,8 +40,8 @@ describe("CrossChainTxSrv", () => {
     fromAddress: "tb1pdwf5ar0kxr2sdhxw28wqhjwzynzlkdrqlgx8ju3sr02hkldqmlfspm0mmh",
     toAddress: "tb1qqytgqkzvg48p700s46n57wfgaf04h7ca5m03qcschaawv9qqw2vsp67ku4",
     vaultAddress: "tb1qpgk5kcsyh5vem49n4dsw8r7x20s42w0p27p0km",
-    amount: "1.0",
-    fee: "0.1",
+    amount: 1n * 10n**18n,
+    fee: 100_000_000n,
     status: Status.Pending,
     txTime: new Date(),
     ...overrides,
