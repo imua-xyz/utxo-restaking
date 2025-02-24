@@ -1,4 +1,4 @@
-import { btcConfig, exoChainConfig } from "../config/config";
+import { btcConfig, imuaChainConfig } from "../config/config";
 import { createLogger } from "../utils/logger";
 import { getNewerConfirmedTxs, getBlockHeight, getTransactionStatus } from "../network/network";
 import { DBHelper } from "../utils/dbhelper";
@@ -20,11 +20,11 @@ class MonitorBtcSrv {
   private logger: ReturnType<typeof createLogger>;
   private readonly MIN_CONFIRMATIONS = btcConfig.MIN_CONFIRMATIONS;
   private readonly MIN_AMOUNT = 10000; // 0.0001 BTC, in satoshi with 8 decimals
-  private readonly exoProvider: ethers.JsonRpcProvider;
+  private readonly imuaProvider: ethers.JsonRpcProvider;
   private utxoGateway: ethers.Contract;
   private startFromNonce: bigint | null = null;
   private startFromTxId: string | null = null;
-  
+
 
   /**
    * Validates the Bitcoin configuration
@@ -81,8 +81,8 @@ class MonitorBtcSrv {
       throw error; // Re-throw to prevent service from starting
     }
 
-    this.exoProvider = new ethers.JsonRpcProvider(exoChainConfig.EXOCORE_RPC);
-    this.utxoGateway = new ethers.Contract(exoChainConfig.CONTRACT_ADDRESS, utxoGatewayABI, this.exoProvider);
+    this.imuaProvider = new ethers.JsonRpcProvider(imuaChainConfig.IMUA_RPC);
+    this.utxoGateway = new ethers.Contract(imuaChainConfig.CONTRACT_ADDRESS, utxoGatewayABI, this.imuaProvider);
 
     this.setupSignalHandlers();
   }
@@ -178,7 +178,7 @@ class MonitorBtcSrv {
 
       // Get local DB state
       const localMaxNonce = await this.getMaxNonce();
-      
+
       if (localMaxNonce === null) {
         // Local DB empty, use contract state
         this.startFromNonce = contractNonce;
@@ -398,7 +398,7 @@ class MonitorBtcSrv {
       transactions.forEach(tx => this.logger.info(`get tx: ${tx.txid}, with height: ${tx.status.block_height}`));
 
       // First filter confirmed transactions with minimum confirmations
-      const safelyFinalizedTxs = transactions.filter(tx => 
+      const safelyFinalizedTxs = transactions.filter(tx =>
         tx.status.block_height <= currentHeight &&
         (currentHeight - tx.status.block_height + 1) >= this.MIN_CONFIRMATIONS
       );
@@ -438,7 +438,7 @@ class MonitorBtcSrv {
           (output: any) => output.scriptpubkey_type === "op_return"
         );
         const hexOpReturnData = opReturnOutput.scriptpubkey.slice(4); // Already a hex string
-        
+
         this.logger.info(
           `Processing deposit transaction ${tx.txid} with nonce ${nextNonce} ` +
           `(block ${tx.status.block_height}, index ${tx.status.txIndex})`
@@ -653,7 +653,7 @@ class MonitorBtcSrv {
 
     // Check if there's exactly one output to vault with minimum amount
     const vaultOutputs = tx.vout.filter(
-      (output: any) => output.scriptpubkey_address === btcConfig.VAULT_ADDRESS && 
+      (output: any) => output.scriptpubkey_address === btcConfig.VAULT_ADDRESS &&
                       output.value >= this.MIN_AMOUNT
     );
     if (vaultOutputs.length !== 1) {

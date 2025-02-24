@@ -1,13 +1,13 @@
 import { CrossChainTxSrv } from "../../service/crosschain.tx";
 import { DBHelper } from "../../utils/dbhelper";
 import { ethers } from "ethers";
-import { SignatureExoSrv } from "../../service/signature.exo";
+import { SignatureExoSrv } from "../../service/signature.imua";
 import { ClientChain, CrossChainTx, Status } from "../../types/crossChainTxTypes";
 
 // Mock dependencies
 jest.mock("ethers");
 jest.mock("../../utils/dbhelper");
-jest.mock("../../service/signature.exo");
+jest.mock("../../service/signature.imua");
 
 describe("CrossChainTxSrv", () => {
   beforeAll(async () => {
@@ -145,14 +145,14 @@ describe("CrossChainTxSrv", () => {
       (mockSignatureExoSrv.prototype.signTransaction as jest.Mock).mockResolvedValue(mockSignedTx);
       (mockSignatureExoSrv.prototype.sendTransaction as jest.Mock).mockResolvedValue(mockTxResponse);
       jest.spyOn(crossChainTxSrv as any, "updateTransactionStatus").mockResolvedValue(undefined);
-      jest.spyOn(crossChainTxSrv as any, "storeExocoreTransaction").mockResolvedValue(undefined);
+      jest.spyOn(crossChainTxSrv as any, "storeImuaTransaction").mockResolvedValue(undefined);
 
       await (crossChainTxSrv as any).sendExoTransaction(mockTx);
 
       expect(mockSignatureExoSrv.prototype.signTransaction).toHaveBeenCalled();
       expect(mockSignatureExoSrv.prototype.sendTransaction).toHaveBeenCalled();
       expect((crossChainTxSrv as any).updateTransactionStatus).toHaveBeenCalledWith(mockTx.txTag, Status.Processing);
-      expect((crossChainTxSrv as any).storeExocoreTransaction).toHaveBeenCalled();
+      expect((crossChainTxSrv as any).storeImuaTransaction).toHaveBeenCalled();
     });
 
     it("should handle errors during EXO transaction sending", async () => {

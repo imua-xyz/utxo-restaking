@@ -13,7 +13,7 @@
     "start": "node ./dist/index.js",
     "start-btc": "ts-node src/service/monitor.btc.ts",
     "start-bridge": "ts-node src/service/crosschain.tx.ts",
-    "start-exo": "ts-node src/service/monitor.exo.ts",
+    "start-imua": "ts-node src/service/monitor.imua.ts",
     "fix": "eslint . --ext .ts --fix",
     "lint": "eslint . --ext .ts",
     "fmt": "prettier --write .",

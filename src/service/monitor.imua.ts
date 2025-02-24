@@ -1,7 +1,7 @@
-// src/services/monitor.exo.service.ts
+// src/services/monitor.imua.service.ts
 
 import { ethers } from "ethers";
-import { btcConfig, exoChainConfig } from "../config/config";
+import { btcConfig, imuaChainConfig } from "../config/config";
 import { DBHelper } from "../utils/dbhelper";
 import { convertToBigDecimal, utf8BytesToString } from "../utils/utf8Utils";
 import { createLogger } from "../utils/logger";
@@ -9,13 +9,13 @@ import { ClientChain, EventData, Status } from "../types/crossChainTxTypes";
 import utxoGatewayABI from "../abi/utxogateway.json";
 
 /**
- * Service for monitoring Exocore blockchain events
+ * Service for monitoring Imua blockchain events
  */
 class MonitorExoSrv {
   private timer: NodeJS.Timeout | null = null;
   private isMonitoringActive = true;
   private logger: ReturnType<typeof createLogger>;
-  private readonly exoProvider: ethers.JsonRpcProvider | ethers.WebSocketProvider;
+  private readonly imuaProvider: ethers.JsonRpcProvider | ethers.WebSocketProvider;
   private utxoContract: ethers.Contract;
 
   private readonly DEPOSIT_COMPLETED_EVENT = "DepositCompleted";
@@ -40,15 +40,15 @@ class MonitorExoSrv {
     private okInterval: number,
   ) {
     this.logger = createLogger({
-      serviceName: "exosrv",
-      logDir: "logs/exosrv",
+      serviceName: "imuasrv",
+      logDir: "logs/imuasrv",
       level: "debug",
     });
     this.setupSignalHandlers();
-    this.exoProvider = exoChainConfig.EXOCORE_RPC.startsWith("ws")
-      ? new ethers.WebSocketProvider(exoChainConfig.EXOCORE_RPC)
-      : new ethers.JsonRpcProvider(exoChainConfig.EXOCORE_RPC);
-    this.utxoContract = new ethers.Contract(exoChainConfig.CONTRACT_ADDRESS, utxoGatewayABI, this.exoProvider);
+    this.imuaProvider = imuaChainConfig.IMUA_RPC.startsWith("ws")
+      ? new ethers.WebSocketProvider(imuaChainConfig.IMUA_RPC)
+      : new ethers.JsonRpcProvider(imuaChainConfig.IMUA_RPC);
+    this.utxoContract = new ethers.Contract(imuaChainConfig.CONTRACT_ADDRESS, utxoGatewayABI, this.imuaProvider);
   }
 
   /**
@@ -88,12 +88,12 @@ class MonitorExoSrv {
    * @returns {Promise<void>}
    */
   public async start(errInterval?: number, okInterval?: number): Promise<void> {
-    this.logger.info("Starting Exocore chain client node service...");
+    this.logger.info("Starting Imua chain client node service...");
     if (errInterval) this.errInterval = errInterval;
     if (okInterval) this.okInterval = okInterval;
 
     // Log network information
-    await this.exoProvider.on("network", (newNetwork, oldNetwork) => {
+    await this.imuaProvider.on("network", (newNetwork, oldNetwork) => {
       if (oldNetwork) {
         this.logger.info(`Switched from network ${oldNetwork.name} to ${newNetwork.name}`);
       }
@@ -132,7 +132,7 @@ class MonitorExoSrv {
         return;
       }
       // Perform monitoring operation
-      if (this.exoProvider instanceof ethers.WebSocketProvider) {
+      if (this.imuaProvider instanceof ethers.WebSocketProvider) {
         this.listenForEvents();
       } else {
         await this.scanBlocks();
@@ -489,7 +489,7 @@ class MonitorExoSrv {
   }
 
   /**
-   * Scans blocks on the Exocore blockchain for relevant events.
+   * Scans blocks on the Imua blockchain for relevant events.
    * This method processes blocks in batches to improve efficiency.
    * @private
    * @async
@@ -498,7 +498,7 @@ class MonitorExoSrv {
   private async scanBlocks(): Promise<void> {
     const batchSize = 10; // Number of blocks to process in each batch
     let lastScannedBlock = await this.getLastScannedBlock();
-    const latestBlock = await this.exoProvider.getBlockNumber();
+    const latestBlock = await this.imuaProvider.getBlockNumber();
 
     while (lastScannedBlock < latestBlock) {
       const endBlock = Math.min(lastScannedBlock + batchSize, latestBlock);
@@ -508,7 +508,7 @@ class MonitorExoSrv {
       // Fetch multiple blocks in parallel
       const blockPromises = [];
       for (let blockNumber = lastScannedBlock + 1; blockNumber <= endBlock; blockNumber++) {
-        blockPromises.push(this.exoProvider.getBlock(blockNumber, true));
+        blockPromises.push(this.imuaProvider.getBlock(blockNumber, true));
       }
       const blocks = await Promise.all(blockPromises);
 
@@ -533,13 +533,13 @@ class MonitorExoSrv {
    * @returns {Promise<void>}
    */
   private async processBlockTransactions(block: ethers.Block): Promise<void> {
-    const txPromises = block.transactions.map((tx) => this.exoProvider.getTransactionReceipt(tx));
+    const txPromises = block.transactions.map((tx) => this.imuaProvider.getTransactionReceipt(tx));
     const receipts = await Promise.all(txPromises);
 
     for (const receipt of receipts) {
       if (receipt && receipt.logs) {
         for (const log of receipt.logs) {
-          if (log.address.toLowerCase() === exoChainConfig.CONTRACT_ADDRESS.toLowerCase()) {
+          if (log.address.toLowerCase() === imuaChainConfig.CONTRACT_ADDRESS.toLowerCase()) {
             const parsedLog = this.utxoContract.interface.parseLog(log);
             if (parsedLog) {
               try {
@@ -562,7 +562,7 @@ class MonitorExoSrv {
   private async scanEvents(): Promise<void> {
     try {
       let lastProcessedBlock = await this.getLastScannedBlock();
-      const currentBlock = await this.exoProvider.getBlockNumber();
+      const currentBlock = await this.imuaProvider.getBlockNumber();
 
       if (lastProcessedBlock < currentBlock) {
         const fromBlock = lastProcessedBlock + 1;
@@ -632,7 +632,7 @@ class MonitorExoSrv {
    */
   private async getLastScannedBlock(): Promise<number> {
     try {
-      const result = await DBHelper.queryMysql("SELECT MAX(block_number) as lastBlock FROM t_scanned_exo_blocks");
+      const result = await DBHelper.queryMysql("SELECT MAX(block_number) as lastBlock FROM t_scanned_imua_blocks");
       return result[0].lastBlock || 0;
     } catch (error) {
       this.logger.error("Error fetching last scanned block:", error);
@@ -654,11 +654,11 @@ class MonitorExoSrv {
 
       if (lastScannedBlockNumber === 0) {
         // First time or reset: Insert new record
-        query = "INSERT INTO t_scanned_exo_blocks (block_number) VALUES (?) ON DUPLICATE KEY UPDATE block_number = ?";
+        query = "INSERT INTO t_scanned_imua_blocks (block_number) VALUES (?) ON DUPLICATE KEY UPDATE block_number = ?";
         params = [currentBlockNumber, currentBlockNumber];
       } else {
         // Update existing record
-        query = "UPDATE t_scanned_exo_blocks SET block_number = ? WHERE block_number = ?";
+        query = "UPDATE t_scanned_imua_blocks SET block_number = ? WHERE block_number = ?";
         params = [currentBlockNumber, lastScannedBlockNumber];
       }
 
@@ -706,7 +706,7 @@ class MonitorExoSrv {
     try {
       // Insert transaction record with provided status
       const insertResult = await DBHelper.queryMysql(
-        "INSERT INTO t_withdraw_exo_txs (tx_tag, tx_id, from_chain, to_chain, from_address, to_address, amount, fee, tx_time, type, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO t_withdraw_imua_txs (tx_tag, tx_id, from_chain, to_chain, from_address, to_address, amount, fee, tx_time, type, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         [
           eventData.requestId,
           eventData.txId,
@@ -798,7 +798,7 @@ class MonitorExoSrv {
   private async updateWithdrawalStatus(eventData: EventData, type: "principal" | "reward"): Promise<void> {
     try {
       const result = await DBHelper.queryMysql(
-        "UPDATE t_withdraw_exo_txs SET status = ?, updated_at = NOW() WHERE withdrawer = ? AND type = ?",
+        "UPDATE t_withdraw_imua_txs SET status = ?, updated_at = NOW() WHERE withdrawer = ? AND type = ?",
         [Status.Processing, eventData.withdrawerClientChainAddr, type],
       );
       this.logger.info(`Successfully updated ${type} withdrawal status`, {
@@ -906,10 +906,10 @@ class MonitorExoSrv {
 const monitorService = new MonitorExoSrv(300, 60000, 3000);
 monitorService.start().catch((error) => {
   const logger = createLogger({
-    serviceName: "exosrv",
-    logDir: "logs/exosrv",
+    serviceName: "imuasrv",
+    logDir: "logs/imuasrv",
     level: "error",
   });
-  logger.error("Fatal error in Exocore Monitor Service:", { error });
+  logger.error("Fatal error in Imua Monitor Service:", { error });
   process.exit(1);
 });

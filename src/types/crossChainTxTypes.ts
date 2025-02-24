@@ -28,8 +28,8 @@ export interface StakeMsg {
   nonce: number;
   clientTxId: Uint8Array | string; // client chain tx id(bytes32)
   clientAddress: Uint8Array | string; // The address of the depositor on the source chain
-  exocoreAddress: string; // The address of the depositor on the Exocore chain
-  operator: string; // The operator to delegate to, would only deposit to exocore address if operator is empty
+  imuaAddress: string; // The address of the depositor on the Imua chain
+  operator: string; // The operator to delegate to, would only deposit to imua address if operator is empty
   amount: ethers.BigNumberish; // Deposit amount
 }
 
@@ -38,7 +38,7 @@ export const StakeMsgSchema = [
   { name: "nonce", type: "uint64" },
   { name: "clientTxId", type: "bytes32" },
   { name: "clientAddress", type: "bytes" },
-  { name: "exocoreAddress", type: "address" },
+  { name: "imuaAddress", type: "address" },
   { name: "operator", type: "string" },
   { name: "amount", type: "uint256" },
 ] as const;
@@ -49,7 +49,7 @@ export const StakeMsgSchema = [
 export interface CrossChainTx {
   /** Nonce of the transaction */
   nonce: bigint;
-  
+
   /** Unique identifier: lowercase(txId-vout) */
   txTag: string;
 
@@ -111,22 +111,22 @@ export interface EventData {
   // Optional: Btc address of the depositor
   depositorClientChainAddr?: string;
 
-  // Optional: Exocore address of the depositor
+  // Optional: Imua address of the depositor
   depositorExoAddr?: string;
 
   // Optional: Btc address of the withdrawer
   withdrawerClientChainAddr?: string;
 
-  // Optional: Exocore address of the withdrawer
+  // Optional: Imua address of the withdrawer
   withdrawerExoAddr?: string;
 
-  // Optional: Exocore address of the witness
+  // Optional: Imua address of the witness
   witness?: string;
 
-  // Optional: Exocore transaction id
+  // Optional: Imua transaction id
   txId?: string;
 
-  // Optional: Exocore transaction time
+  // Optional: Imua transaction time
   txTime?: string;
 }
 

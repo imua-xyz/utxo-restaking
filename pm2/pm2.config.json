@@ -11,8 +11,8 @@
       "watch": false
     },
     {
-      "name": "exosrv",
-      "script": "dist/service/monitor.exo.js",
+      "name": "imuasrv",
+      "script": "dist/service/monitor.imua.js",
       "watch": false
     }
   ]

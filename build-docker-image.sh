@@ -1,7 +1,7 @@
 #!/bin/bash
 
 # Set image name and tag
-IMAGE_NAME="exo-utxo-restake"
+IMAGE_NAME="imua-utxo-restake"
 TAG="18.19.1"
 
 # Build Docker image
@@ -23,4 +23,4 @@ docker images | grep ${IMAGE_NAME}
 echo "To run the services, use:"
 echo "docker run -e SERVICE_NAME=btc ${IMAGE_NAME}:${TAG}"
 echo "docker run -e SERVICE_NAME=bridge ${IMAGE_NAME}:${TAG}"
-echo "docker run -e SERVICE_NAME=exo ${IMAGE_NAME}:${TAG}"
+echo "docker run -e SERVICE_NAME=imua ${IMAGE_NAME}:${TAG}"

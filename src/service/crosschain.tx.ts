@@ -1,8 +1,8 @@
 import { ethers } from "ethers";
 import { createLogger } from "../utils/logger";
 import { DBHelper } from "../utils/dbhelper";
-import { btcConfig, exoChainConfig } from "../config/config";
-import { SignatureExoSrv } from "./signature.exo";
+import { btcConfig, imuaChainConfig } from "../config/config";
+import { SignatureExoSrv } from "./signature.imua";
 import {
   calculateBtcTransactionId,
   execBtcPrincipalTransaction,
@@ -14,14 +14,14 @@ import utxoGatewayABI from "../abi/utxogateway.json";
 /**
  * CrossChainTxSrv
  *
- * This service handles cross-chain transactions between Bitcoin and Exocore.
+ * This service handles cross-chain transactions between Bitcoin and Imua.
  * It processes both deposit (BTC to EXO) and withdrawal (EXO to BTC) transactions.
  * The service runs in a loop, periodically checking for and processing pending transactions.
  * It includes error handling and timeout mechanisms to ensure robust operation.
  */
 export class CrossChainTxSrv {
   private logger: ReturnType<typeof createLogger>;
-  private readonly exoProvider: ethers.JsonRpcProvider;
+  private readonly imuaProvider: ethers.JsonRpcProvider;
   private utxoContract: ethers.Contract;
   private signatureExoSrv: SignatureExoSrv;
   private timer: NodeJS.Timeout | null = null;
@@ -46,9 +46,9 @@ export class CrossChainTxSrv {
       level: "info",
     });
 
-    // Initialize Exocore provider and contract
-    this.exoProvider = new ethers.JsonRpcProvider(exoChainConfig.EXOCORE_RPC);
-    this.utxoContract = new ethers.Contract(exoChainConfig.CONTRACT_ADDRESS, utxoGatewayABI, this.exoProvider);
+    // Initialize Imua provider and contract
+    this.imuaProvider = new ethers.JsonRpcProvider(imuaChainConfig.IMUA_RPC);
+    this.utxoContract = new ethers.Contract(imuaChainConfig.CONTRACT_ADDRESS, utxoGatewayABI, this.imuaProvider);
     this.signatureExoSrv = new SignatureExoSrv(true);
 
     // Check witness authorization
@@ -161,7 +161,7 @@ export class CrossChainTxSrv {
         // Get latest nonce from contract
         const nextNonce = BigInt(await this.utxoContract.nextInboundNonce(ClientChainId.BTC));
         this.logger.info(`Next nonce to be processed: ${nextNonce}`);
-        
+
         // Find matching stake message
         const txToProcess = pendingTxs.find(tx => BigInt(tx.nonce) === nextNonce);
         if (!txToProcess) {
@@ -187,10 +187,10 @@ export class CrossChainTxSrv {
           } catch (error) {
             attempts++;
             this.logger.warn(
-              `Failed to process stake message for nonce ${nextNonce}, attempt ${attempts}:`, 
+              `Failed to process stake message for nonce ${nextNonce}, attempt ${attempts}:`,
               error
             );
-            
+
             // Check if someone else processed it
             const newNonce = await this.utxoContract.nextInboundNonce(ClientChainId.BTC);
             if (newNonce > nextNonce) {
@@ -239,9 +239,9 @@ export class CrossChainTxSrv {
       const rows = await DBHelper.queryMysql(sql, params);
       return this.mapDbRowsToDepositTx(rows);
     } catch (error) {
-      this.logger.error("Error getDepositPendingTransactions:", { 
+      this.logger.error("Error getDepositPendingTransactions:", {
         error,
-        targetNonce 
+        targetNonce
       });
       return [];
     }
@@ -257,7 +257,7 @@ export class CrossChainTxSrv {
       // SQL query to select pending transactions sent from the vault address
       const sql = `
       SELECT *
-      FROM t_withdraw_exo_txs
+      FROM t_withdraw_imua_txs
       WHERE status = ?
       AND from_address = ?
     `;
@@ -331,12 +331,12 @@ export class CrossChainTxSrv {
       clientTxId: ethers.getBytes('0x' + tx.txId),
       nonce: Number(tx.nonce),
       clientAddress: ethers.toUtf8Bytes(tx.fromAddress),
-      exocoreAddress: tx.toAddress.toLowerCase(),
+      imuaAddress: tx.toAddress.toLowerCase(),
       operator: "",
       amount: tx.amount,
     };
   }
-  
+
   /**
    * Gets the nextInboundNonce for a given address.
    * @private
@@ -420,7 +420,7 @@ export class CrossChainTxSrv {
         error: error instanceof Error ? { message: error.message, stack: error.stack } : { message: String(error) },
       });
 
-      await this.updateTransactionStatus(tx.txTag, Status.Failed, "withdraw", "exo");
+      await this.updateTransactionStatus(tx.txTag, Status.Failed, "withdraw", "imua");
     }
   }
 
@@ -438,7 +438,7 @@ export class CrossChainTxSrv {
       throw new Error("BTC transaction verification failed");
     }
 
-    // prepare transaction data and send to exocore.
+    // prepare transaction data and send to imua.
     await this.sendExoTransaction(tx);
   }
 
@@ -523,7 +523,7 @@ export class CrossChainTxSrv {
    */
   private async prepareDepositTransactionData(tx: CrossChainTx): Promise<string> {
     try {
-      const witnessAddr = exoChainConfig.WITNESS_ADDRESS;
+      const witnessAddr = imuaChainConfig.WITNESS_ADDRESS;
       const stakeMsg = await this.convertToInterchainMsg(tx);
       const signature = await this.signatureExoSrv.signMessageABI(stakeMsg);
       return this.utxoContract.interface.encodeFunctionData("processStakeMessage", [witnessAddr, stakeMsg, signature]);
@@ -552,14 +552,14 @@ export class CrossChainTxSrv {
       const toAddress = this.utxoContract.target;
 
       // 2. Estimate gas
-      const gasEstimate = await this.exoProvider.estimateGas({
+      const gasEstimate = await this.imuaProvider.estimateGas({
         from: fromAddress,
         to: toAddress,
         data: data,
       });
 
       // 3. Get the current gas price
-      const currentGasPrice = (await this.exoProvider.getFeeData()).gasPrice;
+      const currentGasPrice = (await this.imuaProvider.getFeeData()).gasPrice;
 
       // 4. Prepare the transaction object
       const txObject = {
@@ -578,7 +578,7 @@ export class CrossChainTxSrv {
       // TODO: anvil doesn't support broadcastTransaction method now.
       // refer to https://github.com/foundry-rs/foundry/issues/6951.
 
-      // const txResponse = await this.exoProvider.broadcastTransaction(signedTx);
+      // const txResponse = await this.imuaProvider.broadcastTransaction(signedTx);
       const txResponse = await this.signatureExoSrv.sendTransaction(txObject); // for test.
 
       // 7. update db status.
@@ -587,8 +587,8 @@ export class CrossChainTxSrv {
       // 8. Wait for the transaction to be mined
       const receipt = await txResponse.wait();
 
-      // 9. Store exocore transaction in db
-      await this.storeExocoreTransaction(tx.txTag, receipt!, data);
+      // 9. Store imua transaction in db
+      await this.storeImuaTransaction(tx.txTag, receipt!, data);
 
       if (!receipt || !receipt.status) {
         throw new Error("Transaction failed");
@@ -625,7 +625,7 @@ export class CrossChainTxSrv {
       // Store transaction details
       await Promise.all([
         this.storeBtcTransaction(tx.txTag, broadcastTxId, "withdraw"),
-        this.updateTransactionStatus(tx.txTag, Status.Processing, "withdraw", "exo"),
+        this.updateTransactionStatus(tx.txTag, Status.Processing, "withdraw", "imua"),
       ]);
 
       this.logger.info("BTC transaction completed successfully:", {
@@ -673,27 +673,27 @@ export class CrossChainTxSrv {
   }
 
   /**
-   * Stores an Exocore transaction in the database.
+   * Stores an Imua transaction in the database.
    * @private
    * @param {string} txTag - The transaction tag
    * @param {ethers.TransactionReceipt} receipt - The transaction receipt
    * @param {string} data - The transaction data
    */
-  private async storeExocoreTransaction(
+  private async storeImuaTransaction(
     txTag: string,
     receipt: ethers.TransactionReceipt,
     data: string,
   ): Promise<void> {
     try {
       const status = receipt.status === 1 ? Status.Success : receipt.status === 0 ? Status.Failed : Status.Processing;
-      const sql = ` INSERT INTO t_deposit_exo_txs (tx_id, tx_tag, block_number, status, tx_data)
+      const sql = ` INSERT INTO t_deposit_imua_txs (tx_id, tx_tag, block_number, status, tx_data)
         VALUES (?, ?, ?, ?, ?) `;
       const params = [receipt.hash, txTag, receipt.blockNumber, status, data];
 
       const results = await DBHelper.queryMysql(sql, params);
-      this.logger.log("Exocore transaction stored successfully:", results);
+      this.logger.log("Imua transaction stored successfully:", results);
     } catch (error) {
-      this.logger.error("Error storing exocore transaction:", {
+      this.logger.error("Error storing imua transaction:", {
         txTag,
         error: {
           message: error instanceof Error ? error.message : String(error),
@@ -781,14 +781,14 @@ export class CrossChainTxSrv {
       const toAddress = this.utxoContract.target;
 
       // Estimate gas for the transaction
-      const gasEstimate = await this.exoProvider.estimateGas({
+      const gasEstimate = await this.imuaProvider.estimateGas({
         from: fromAddress,
         to: toAddress,
         data: data,
       });
 
       // Get current gas price from network
-      const feeData = await this.exoProvider.getFeeData();
+      const feeData = await this.imuaProvider.getFeeData();
       const currentGasPrice = feeData.gasPrice;
 
       // Construct transaction object with all necessary parameters
@@ -922,14 +922,14 @@ export class CrossChainTxSrv {
           const toAddress = this.utxoContract.target;
 
           // Estimate gas
-          const gasEstimate = await this.exoProvider.estimateGas({
+          const gasEstimate = await this.imuaProvider.estimateGas({
             from: fromAddress,
             to: toAddress,
             data: data,
           });
 
           // Get the current gas price
-          const currentGasPrice = (await this.exoProvider.getFeeData()).gasPrice;
+          const currentGasPrice = (await this.imuaProvider.getFeeData()).gasPrice;
 
           // Prepare the transaction object
           const txObject = {
@@ -951,7 +951,7 @@ export class CrossChainTxSrv {
           const receipt = await txResponse.wait();
 
           // Update the transaction status in the database
-          await this.updateTransactionStatus(tx.tx_tag, Status.Success, "withdraw", "exo");
+          await this.updateTransactionStatus(tx.tx_tag, Status.Success, "withdraw", "imua");
 
           this.logger.info("processSuccessfulWithdraws: processed successfully:", {
             txTag: tx.tx_tag,
@@ -1007,7 +1007,7 @@ export class CrossChainTxSrv {
    * @param {string} txTag - The unique identifier of the transaction.
    * @param {Status} status - The new status to be set for the transaction.
    * @param {"deposit" | "withdraw"} type - The type of the transaction (deposit or withdraw).
-   * @param {"btc" | "exo"} chain - The blockchain on which the transaction occurred (btc or exo).
+   * @param {"btc" | "imua"} chain - The blockchain on which the transaction occurred (btc or imua).
    * @returns {Promise<void>} A promise that resolves when the update is complete.
    * @throws {Error} If there's an error during the database update.
    */
@@ -1015,7 +1015,7 @@ export class CrossChainTxSrv {
     txTag: string,
     status: Status,
     type: "deposit" | "withdraw",
-    chain: "btc" | "exo",
+    chain: "btc" | "imua",
   ): Promise<void> {
     const tableName = `t_${type}_${chain}_txs`;
     try {
@@ -1052,13 +1052,13 @@ export class CrossChainTxSrv {
    * @public
    * @param {string} txTag - The transaction tag
    * @param {"deposit" | "withdraw"} type - The type of transaction
-   * @param {"btc" | "exo"} chain - The blockchain for the transaction
+   * @param {"btc" | "imua"} chain - The blockchain for the transaction
    * @returns {Promise<Status>} The status of the transaction
    */
   public async getTransactionStatus(
     txTag: string,
     type: "deposit" | "withdraw",
-    chain: "btc" | "exo",
+    chain: "btc" | "imua",
   ): Promise<Status> {
     try {
       const sql = `SELECT status FROM t_${type}_${chain}_txs WHERE tx_tag = ?`;
@@ -1091,13 +1091,13 @@ export class CrossChainTxSrv {
    * @public
    * @param {string} txTag - The transaction tag
    * @param {"deposit" | "withdraw"} type - The type of transaction
-   * @param {"btc" | "exo"} chain - The blockchain for the transaction
+   * @param {"btc" | "imua"} chain - The blockchain for the transaction
    * @returns {Promise<CrossChainTx | null>} The transaction details or null if not found
    */
   public async getTransactionDetails(
     txTag: string,
     type: "deposit" | "withdraw",
-    chain: "btc" | "exo",
+    chain: "btc" | "imua",
   ): Promise<CrossChainTx | null> {
     try {
       const sql = `SELECT * FROM t_${type}_${chain}_txs WHERE tx_tag = ?`;
@@ -1128,13 +1128,13 @@ export class CrossChainTxSrv {
    * Gets recent transactions.
    * @public
    * @param {"deposit" | "withdraw"} type - The type of transactions to retrieve
-   * @param {"btc" | "exo"} chain - The blockchain for the transactions
+   * @param {"btc" | "imua"} chain - The blockchain for the transactions
    * @param {number} limit - The maximum number of transactions to retrieve
    * @returns {Promise<CrossChainTx[]>} An array of recent transactions
    */
   public async getRecentTransactions(
     type: "deposit" | "withdraw",
-    chain: "btc" | "exo",
+    chain: "btc" | "imua",
     limit: number = 10,
   ): Promise<CrossChainTx[]> {
     try {
@@ -1162,12 +1162,12 @@ export class CrossChainTxSrv {
    * @public
    * @param {string} txTag - The transaction tag
    * @param {"deposit" | "withdraw"} type - The type of transaction
-   * @param {"btc" | "exo"} chain - The blockchain for the transaction
+   * @param {"btc" | "imua"} chain - The blockchain for the transaction
    */
   public async retryFailedTransaction(
     txTag: string,
     type: "deposit" | "withdraw",
-    chain: "btc" | "exo",
+    chain: "btc" | "imua",
   ): Promise<void> {
     try {
       const tx = await this.getTransactionDetails(txTag, type, chain);
@@ -1214,9 +1214,9 @@ export class CrossChainTxSrv {
    * @public
    * @param {string} txTag - The transaction tag
    * @param {"deposit" | "withdraw"} type - The type of transaction
-   * @param {"btc" | "exo"} chain - The blockchain for the transaction
+   * @param {"btc" | "imua"} chain - The blockchain for the transaction
    */
-  public async cancelTransaction(txTag: string, type: "deposit" | "withdraw", chain: "btc" | "exo"): Promise<void> {
+  public async cancelTransaction(txTag: string, type: "deposit" | "withdraw", chain: "btc" | "imua"): Promise<void> {
     try {
       const tx = await this.getTransactionDetails(txTag, type, chain);
       if (!tx) {
@@ -1262,13 +1262,13 @@ export class CrossChainTxSrv {
    * @public
    * @param {Status} status - The status to filter by
    * @param {"deposit" | "withdraw"} type - The type of transactions to retrieve
-   * @param {"btc" | "exo"} chain - The blockchain for the transactions
+   * @param {"btc" | "imua"} chain - The blockchain for the transactions
    * @returns {Promise<CrossChainTx[]>} An array of transactions with the specified status
    */
   public async getTransactionsByStatus(
     status: Status,
     type: "deposit" | "withdraw",
-    chain: "btc" | "exo",
+    chain: "btc" | "imua",
   ): Promise<CrossChainTx[]> {
     try {
       const sql = `SELECT * FROM t_${type}_${chain}_txs WHERE status = ?`;
@@ -1296,13 +1296,13 @@ export class CrossChainTxSrv {
    * @public
    * @param {string} address - The address to get the history for
    * @param {"deposit" | "withdraw"} type - The type of transactions to retrieve
-   * @param {"btc" | "exo"} chain - The blockchain for the transactions
+   * @param {"btc" | "imua"} chain - The blockchain for the transactions
    * @returns {Promise<CrossChainTx[]>} An array of transactions for the address
    */
   public async getTransactionHistory(
     address: string,
     type: "deposit" | "withdraw",
-    chain: "btc" | "exo",
+    chain: "btc" | "imua",
   ): Promise<CrossChainTx[]> {
     try {
       const sql = `SELECT * FROM t_${type}_${chain}_txs WHERE from_address = ? OR to_address = ? ORDER BY tx_time DESC`;
@@ -1331,14 +1331,14 @@ export class CrossChainTxSrv {
    * @param {Date} startDate - The start date
    * @param {Date} endDate - The end date
    * @param {"deposit" | "withdraw"} type - The type of transactions to consider
-   * @param {"btc" | "exo"} chain - The blockchain for the transactions
+   * @param {"btc" | "imua"} chain - The blockchain for the transactions
    * @returns {Promise<number>} The total transaction volume
    */
   public async getTransactionVolume(
     startDate: Date,
     endDate: Date,
     type: "deposit" | "withdraw",
-    chain: "btc" | "exo",
+    chain: "btc" | "imua",
   ): Promise<number> {
     try {
       const sql = `SELECT SUM(amount) as total FROM t_${type}_${chain}_txs WHERE tx_time BETWEEN ? AND ? AND status = ?`;
@@ -1414,8 +1414,8 @@ export class CrossChainTxSrv {
       }
 
       // Close provider connection if it exists
-      if (this.exoProvider) {
-        this.exoProvider.destroy();
+      if (this.imuaProvider) {
+        this.imuaProvider.destroy();
       }
 
       // Remove contract listeners if any
@@ -1440,13 +1440,13 @@ export class CrossChainTxSrv {
   }
 
   private async checkWitnessAuthorization(): Promise<void> {
-    const witnessAddr = exoChainConfig.WITNESS_ADDRESS;
+    const witnessAddr = imuaChainConfig.WITNESS_ADDRESS;
     const isAuthorized = await this.utxoContract.authorizedWitnesses(witnessAddr);
-    
+
     if (!isAuthorized) {
       throw new Error(`Witness address ${witnessAddr} is not authorized`);
     }
-    
+
     this.logger.info("Witness authorization confirmed:", { address: witnessAddr });
   }
 }

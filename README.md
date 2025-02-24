@@ -1,13 +1,13 @@
 # utxo-restaking
-This repository is a cross-chain bridge application, primarily focusing on 
-connecting Bitcoin/Doge and utxo alike chains with Exocore blockchain.
+This repository is a cross-chain bridge application, primarily focusing on
+connecting Bitcoin/Doge and utxo alike chains with Imua blockchain.
 
 Here's a brief introduction to its structure:
 ````artifact
 
 src/
 ├── abi/
-│   └── exocorebtcgateway.json
+│   └── utxogateway.json
 ├── config/
 │   └── config.ts
 ├── cubist/
@@ -18,22 +18,22 @@ src/
 ├── service/
 │   ├── crosschain.tx.ts
 │   ├── monitor.btc.ts
-│   ├── monitor.exo.ts
-│   └── signature.exo.ts
+│   ├── monitor.imua.ts
+│   └── signature.imua.ts
 ├── test/
 ├── types/
 ├── utils/
 └── index.ts
 
 Key components:
-1. ABI: Defines interface for ExocoreBTCGateway smart contract.
+1. ABI: Defines interface for ImuaBTCGateway smart contract.
 2. Config: Centralizes project configuration.
 3. Cubist: Handles cross-chain transactions and client interactions.
 4. Network: Provides unified interface for blockchain network interactions.
 5. Service: Implements core functionalities like transaction monitoring and signatures.
 ````
 
-1. The `abi` directory contains the interface definition for the ExocoreBTCGateway smart contract, crucial for interacting with the blockchain.
+1. The `abi` directory contains the interface definition for the ImuaBTCGateway smart contract, crucial for interacting with the blockchain.
 
 2. Configuration management is centralized in the `config` directory, enhancing maintainability.
 
