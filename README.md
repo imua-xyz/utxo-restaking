@@ -41,6 +41,8 @@ Key components:
 
 4. Network interactions are abstracted in the `network` directory, providing a unified interface for different blockchain communications.
 
-5. The core business logic resides in the `service` directory, with separate files for monitoring Bitcoin and Exo networks, handling cross-chain transactions, and managing signatures.
+5. The core business logic resides in the `service` directory, with 
+   separate files for monitoring Bitcoin and Imua networks, handling 
+   cross-chain transactions, and managing signatures.
 
 6. TypeScript is used throughout, indicating a focus on type safety and developer experience.
