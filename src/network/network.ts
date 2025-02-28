@@ -520,7 +520,11 @@ export async function submitToCrossChainBridge(
  * @param {string} targetTxId - Get txs newer than this tx
  * @returns {Promise<any[]>} Transactions newer than targetTxId
  */
-export async function getNewerConfirmedTxs(address: string, baseUrl: string, targetTxId?: string): Promise<ConfirmedBTCTransaction[]> {
+export async function getNewerConfirmedTxs(
+  address: string,
+  baseUrl: string,
+  targetTxId?: string,
+): Promise<ConfirmedBTCTransaction[]> {
   let allTxs: any[] = [];
   let lastSeenTxId: string | undefined;
   let reachedTargetBlock = false;
@@ -540,7 +544,7 @@ export async function getNewerConfirmedTxs(address: string, baseUrl: string, tar
       if (txs.length === 0) break;
 
       // First filter confirmed txs, then get their indices
-      const confirmedTxs = txs.filter(tx => tx.status.confirmed);
+      const confirmedTxs = txs.filter((tx) => tx.status.confirmed);
       for (const tx of confirmedTxs) {
         tx.status.txIndex = await getTxIndexInBlock(tx.txid, baseUrl);
         allTxs.push(tx);
@@ -572,7 +576,7 @@ export async function getNewerConfirmedTxs(address: string, baseUrl: string, tar
 
     if (txs.length === 0) break;
 
-    const confirmedTxs = txs.filter(tx => tx.status.confirmed);
+    const confirmedTxs = txs.filter((tx) => tx.status.confirmed);
     for (const tx of confirmedTxs) {
       if (tx.status.block_height && tx.status.block_height < targetBlockHeight) {
         reachedTargetBlock = true;

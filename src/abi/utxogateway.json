@@ -1525,7 +1525,7 @@
         "internalType": "bytes32"
       },
       {
-        "name": "depositorExoAddr",
+        "name": "depositorImuaAddr",
         "type": "address",
         "indexed": true,
         "internalType": "address"
@@ -1896,7 +1896,7 @@
         "internalType": "uint64"
       },
       {
-        "name": "withdrawerExoAddr",
+        "name": "withdrawerImuaAddr",
         "type": "address",
         "indexed": true,
         "internalType": "address"
@@ -1939,7 +1939,7 @@
         "internalType": "uint64"
       },
       {
-        "name": "withdrawerExoAddr",
+        "name": "withdrawerImuaAddr",
         "type": "address",
         "indexed": true,
         "internalType": "address"

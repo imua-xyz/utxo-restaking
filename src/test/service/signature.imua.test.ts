@@ -1,13 +1,13 @@
 import { hashMessage } from "ethers/src.ts/hash/message";
 
 jest.setTimeout(60 * 1000);
-import { SignatureExoSrv } from "../../service/signature.imua";
+import { SignatureImuaSrv } from "../../service/signature.imua";
 import { TransactionRequest, ethers } from "ethers";
 import { imuaChainConfig } from "../../config/config";
 import { StakeMsg, StakeMsgSchema, ClientChain, ClientChainId } from "../../types/crossChainTxTypes";
 
-describe("SignatureExoSrv", () => {
-  let signatureExoSrv: SignatureExoSrv;
+describe("SignatureImuaSrv", () => {
+  let signatureImuaSrv: SignatureImuaSrv;
 
   afterAll(() => {
     setTimeout(() => process.exit(1), 6000);
@@ -15,7 +15,7 @@ describe("SignatureExoSrv", () => {
 
   describe("Local signing", () => {
     beforeEach(() => {
-      signatureExoSrv = new SignatureExoSrv(true);
+      signatureImuaSrv = new SignatureImuaSrv(true);
     });
 
     it("should sign transaction locally", async () => {
@@ -27,7 +27,7 @@ describe("SignatureExoSrv", () => {
         maxPriorityFeePerGas: ethers.parseUnits("1", "gwei"),
       };
 
-      const signedTx = await signatureExoSrv.signTransaction(txObject);
+      const signedTx = await signatureImuaSrv.signTransaction(txObject);
       expect(signedTx).toMatch(/^0x/);
       expect(signedTx.length).toBeGreaterThanOrEqual(220);
       expect(signedTx.length).toBeLessThanOrEqual(340);
@@ -44,11 +44,11 @@ describe("SignatureExoSrv", () => {
         clientTxId: "8ce437d62108cfdd241a78761ef55630873ce075ec4ef3afe710a010bcc4e1b2-1",
       };
 
-      const signature = await signatureExoSrv.signMessageABI(msg);
+      const signature = await signatureImuaSrv.signMessageABI(msg);
       expect(signature).toMatch(/^0x[a-fA-F0-9]{130}$/);
 
       //verify signature.
-      const wallet = signatureExoSrv.getLocalWallet();
+      const wallet = signatureImuaSrv.getLocalWallet();
       expect(wallet).not.toBeNull();
       if (wallet) {
         const abiCoder = new ethers.AbiCoder();
@@ -79,11 +79,11 @@ describe("SignatureExoSrv", () => {
         clientTxId: "7df677bced0faa1a2a7278bef0e044c261717657655f437b681cc066848f4937-1",
       };
 
-      const signature = await signatureExoSrv.signMessageABI(msg);
+      const signature = await signatureImuaSrv.signMessageABI(msg);
       expect(signature).toMatch(/^0x[a-fA-F0-9]{130}$/);
 
       //verify signature.
-      const wallet = signatureExoSrv.getLocalWallet();
+      const wallet = signatureImuaSrv.getLocalWallet();
       expect(wallet).not.toBeNull();
       if (wallet) {
         const abiCoder = new ethers.AbiCoder();
@@ -106,7 +106,7 @@ describe("SignatureExoSrv", () => {
 
   describe("Remote signing", () => {
     beforeEach(() => {
-      signatureExoSrv = new SignatureExoSrv(false);
+      signatureImuaSrv = new SignatureImuaSrv(false);
     });
 
     it("should attempt to sign transaction remotely", async () => {
@@ -118,7 +118,7 @@ describe("SignatureExoSrv", () => {
         maxPriorityFeePerGas: ethers.parseUnits("1", "gwei"),
       };
 
-      await expect(signatureExoSrv.signTransaction(txObject)).rejects.toThrow(/Error signing transaction remotely/);
+      await expect(signatureImuaSrv.signTransaction(txObject)).rejects.toThrow(/Error signing transaction remotely/);
     });
   });
 });

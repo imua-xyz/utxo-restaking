@@ -11,7 +11,7 @@ import utxoGatewayABI from "../abi/utxogateway.json";
 /**
  * Service for monitoring Imua blockchain events
  */
-class MonitorExoSrv {
+class MonitorImuaSrv {
   private timer: NodeJS.Timeout | null = null;
   private isMonitoringActive = true;
   private logger: ReturnType<typeof createLogger>;
@@ -29,7 +29,7 @@ class MonitorExoSrv {
   private readonly PROOF_SUBMITTED_EVENT = "ProofSubmitted";
 
   /**
-   * Constructor for MonitorExoSrv
+   * Constructor for MonitorImuaSrv
    *@param timeoutSecond - Timeout in seconds for the monitoring process
    *@param errInterval - Interval to wait after an error occurs (in milliseconds)
    *@param okInterval - Interval between successful monitoring cycles (in milliseconds)
@@ -69,7 +69,7 @@ class MonitorExoSrv {
   }
 
   /**
-   * Stops the MonitorExoSrv.
+   * Stops the MonitorImuaSrv.
    * @public
    */
   public stop(): void {
@@ -78,7 +78,7 @@ class MonitorExoSrv {
       clearTimeout(this.timer);
       this.timer = null;
     }
-    this.logger.info("MonitorExoSrv stopped");
+    this.logger.info("MonitorImuaSrv stopped");
   }
 
   /**
@@ -192,7 +192,7 @@ class MonitorExoSrv {
         return {
           clientChainId: args.clientChainId,
           btcTxTag: utf8BytesToString(args.btcTxTag),
-          depositorExoAddr: ethers.getAddress(args.depositorExoAddr.slice(0, 42)),
+          depositorImuaAddr: ethers.getAddress(args.depositorImuaAddr.slice(0, 42)),
           depositorClientChainAddr: utf8BytesToString(args.depositorBtcAddr),
           amount: args.amount.toString(),
           updatedBalance: args.updatedBalance.toString(),
@@ -202,7 +202,7 @@ class MonitorExoSrv {
         return {
           clientChainId: args.clientChainId,
           requestId: args.requestId.toString(),
-          withdrawerExoAddr: args.withdrawerExoAddr,
+          withdrawerImuaAddr: args.withdrawerImuaAddr,
           withdrawerClientChainAddr: utf8BytesToString(args.withdrawerClientChainAddr),
           amount: convertToBigDecimal(args.amount),
           updatedBalance: convertToBigDecimal(args.updatedBalance),
@@ -214,7 +214,7 @@ class MonitorExoSrv {
         return {
           clientChainId: args.clientChainId,
           requestId: args.requestId,
-          withdrawerExoAddr: args.withdrawerExoAddr,
+          withdrawerImuaAddr: args.withdrawerImuaAddr,
           withdrawerClientChainAddr: utf8BytesToString(args.withdrawerClientChainAddr),
           amount: convertToBigDecimal(args.amount),
           updatedBalance: convertToBigDecimal(args.updatedBalance),
@@ -237,9 +237,9 @@ class MonitorExoSrv {
    * @private
    */
   private async handleDepositCompletedEvent(...args: any[]) {
-    const [clientChainId, btcTxTag, depositorExoAddr, depositorBtcAddr, amount, updatedBalance] = args;
+    const [clientChainId, btcTxTag, depositorImuaAddr, depositorBtcAddr, amount, updatedBalance] = args;
     const eventData = this.parseEventData(
-      { clientChainId, btcTxTag, depositorExoAddr, depositorBtcAddr, amount, updatedBalance },
+      { clientChainId, btcTxTag, depositorImuaAddr, depositorBtcAddr, amount, updatedBalance },
       this.DEPOSIT_COMPLETED_EVENT,
     );
     if (!eventData) return; // Ignore unknown event types
@@ -259,9 +259,9 @@ class MonitorExoSrv {
    * @private
    */
   private async handleWithdrawPrincipalCompletedEvent(...args: any[]) {
-    const [clientChainId, requestId, withdrawerExoAddr, withdrawerClientChainAddr, amount, updatedBalance] = args;
+    const [clientChainId, requestId, withdrawerImuaAddr, withdrawerClientChainAddr, amount, updatedBalance] = args;
     const eventData = this.parseEventData(
-      { clientChainId, requestId, withdrawerExoAddr, withdrawerClientChainAddr, amount, updatedBalance },
+      { clientChainId, requestId, withdrawerImuaAddr, withdrawerClientChainAddr, amount, updatedBalance },
       this.WITHDRAW_PRINCIPAL_COMPLETED_EVENT,
     );
     if (!eventData) return; // Ignore unknown event types
@@ -281,10 +281,10 @@ class MonitorExoSrv {
    * @private
    */
   private async handleWithdrawRewardCompletedEvent(...args: any[]) {
-    const [clientChainId, requestId, withdrawerExoAddr, withdrawerClientChainAddr, amount, updatedBalance] = args;
+    const [clientChainId, requestId, withdrawerImuaAddr, withdrawerClientChainAddr, amount, updatedBalance] = args;
 
     const eventData = this.parseEventData(
-      { clientChainId, requestId, withdrawerExoAddr, withdrawerClientChainAddr, amount, updatedBalance },
+      { clientChainId, requestId, withdrawerImuaAddr, withdrawerClientChainAddr, amount, updatedBalance },
       this.WITHDRAW_REWARD_COMPLETED_EVENT,
     );
     if (!eventData) return; // Ignore unknown event types
@@ -309,7 +309,7 @@ class MonitorExoSrv {
     const [
       clientChainId,
       requestId,
-      withdrawerExoAddr,
+      withdrawerImuaAddr,
       withdrawerClientChainAddr,
       amount,
       updatedBalance,
@@ -318,7 +318,7 @@ class MonitorExoSrv {
     ] = args;
 
     const eventData = this.parseEventData(
-      { clientChainId, requestId, withdrawerExoAddr, withdrawerClientChainAddr, amount, updatedBalance, txId, txTime },
+      { clientChainId, requestId, withdrawerImuaAddr, withdrawerClientChainAddr, amount, updatedBalance, txId, txTime },
       this.WITHDRAW_PRINCIPAL_REQUESTED_EVENT,
     );
     if (!eventData) return; // Ignore unknown event types
@@ -348,7 +348,7 @@ class MonitorExoSrv {
     const [
       clientChainId,
       requestId,
-      withdrawerExoAddr,
+      withdrawerImuaAddr,
       withdrawerClientChainAddr,
       amount,
       updatedBalance,
@@ -356,7 +356,7 @@ class MonitorExoSrv {
       txTime,
     ] = args;
     const eventData = this.parseEventData(
-      { clientChainId, requestId, withdrawerExoAddr, withdrawerClientChainAddr, amount, updatedBalance, txId, txTime },
+      { clientChainId, requestId, withdrawerImuaAddr, withdrawerClientChainAddr, amount, updatedBalance, txId, txTime },
       this.WITHDRAW_REWARD_REQUESTED_EVENT,
     );
     if (!eventData) return; // Ignore unknown event types
@@ -903,7 +903,7 @@ class MonitorExoSrv {
 }
 
 // Start the monitoring service
-const monitorService = new MonitorExoSrv(300, 60000, 3000);
+const monitorService = new MonitorImuaSrv(300, 60000, 3000);
 monitorService.start().catch((error) => {
   const logger = createLogger({
     serviceName: "imuasrv",

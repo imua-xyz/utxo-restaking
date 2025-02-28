@@ -1,7 +1,7 @@
 import { CrossChainTxSrv } from "../../service/crosschain.tx";
 import { DBHelper } from "../../utils/dbhelper";
 import { ethers } from "ethers";
-import { SignatureExoSrv } from "../../service/signature.imua";
+import { SignatureImuaSrv } from "../../service/signature.imua";
 import { ClientChain, CrossChainTx, Status } from "../../types/crossChainTxTypes";
 
 // Mock dependencies
@@ -20,19 +20,19 @@ describe("CrossChainTxSrv", () => {
   let crossChainTxSrv: CrossChainTxSrv;
   let mockDBHelper: jest.Mocked<typeof DBHelper>;
   let mockEthers: jest.Mocked<typeof ethers>;
-  let mockSignatureExoSrv: jest.Mocked<typeof SignatureExoSrv>;
+  let mockSignatureImuaSrv: jest.Mocked<typeof SignatureImuaSrv>;
 
   beforeEach(() => {
     jest.clearAllMocks();
     mockDBHelper = DBHelper as jest.Mocked<typeof DBHelper>;
     mockEthers = ethers as jest.Mocked<typeof ethers>;
-    mockSignatureExoSrv = SignatureExoSrv as jest.Mocked<typeof SignatureExoSrv>;
+    mockSignatureImuaSrv = SignatureImuaSrv as jest.Mocked<typeof SignatureImuaSrv>;
 
     crossChainTxSrv = new CrossChainTxSrv(300, 3000, 1000);
   });
 
   const createMockTx = (overrides: Partial<CrossChainTx> = {}): CrossChainTx => ({
-    nonce:1n,
+    nonce: 1n,
     txTag: "b2c4366e29da536bd1ca5ac1790ba1d3a5e706a2b5e2674dee2678a669432ffc-3",
     txId: "b2c4366e29da536bd1ca5ac1790ba1d3a5e706a2b5e2674dee2678a669432ffc",
     fromChain: ClientChain.BTC,
@@ -40,7 +40,7 @@ describe("CrossChainTxSrv", () => {
     fromAddress: "tb1pdwf5ar0kxr2sdhxw28wqhjwzynzlkdrqlgx8ju3sr02hkldqmlfspm0mmh",
     toAddress: "tb1qqytgqkzvg48p700s46n57wfgaf04h7ca5m03qcschaawv9qqw2vsp67ku4",
     vaultAddress: "tb1qpgk5kcsyh5vem49n4dsw8r7x20s42w0p27p0km",
-    amount: 1n * 10n**18n,
+    amount: 1n * 10n ** 18n,
     fee: 100_000_000n,
     status: Status.Pending,
     txTime: new Date(),
@@ -79,12 +79,12 @@ describe("CrossChainTxSrv", () => {
     it("should process BTC to IMUA transaction", async () => {
       const mockTx = createMockTx();
 
-      jest.spyOn(crossChainTxSrv as any, "processBtcToExo").mockResolvedValue(undefined);
+      jest.spyOn(crossChainTxSrv as any, "processBtcToImua").mockResolvedValue(undefined);
       jest.spyOn(crossChainTxSrv as any, "updateTransactionStatus").mockResolvedValue(undefined);
 
       await (crossChainTxSrv as any).processDepositTransaction(mockTx);
 
-      expect((crossChainTxSrv as any).processBtcToExo).toHaveBeenCalledWith(mockTx);
+      expect((crossChainTxSrv as any).processBtcToImua).toHaveBeenCalledWith(mockTx);
       expect((crossChainTxSrv as any).updateTransactionStatus).toHaveBeenCalledWith(
         mockTx.txTag,
         Status.Processing,
@@ -109,17 +109,17 @@ describe("CrossChainTxSrv", () => {
     });
   });
 
-  describe("processBtcToExo", () => {
+  describe("processBtcToImua", () => {
     it("should process BTC to IMUA transaction successfully", async () => {
       const mockTx = createMockTx();
 
       jest.spyOn(crossChainTxSrv as any, "verifyBtcTransaction").mockResolvedValue(true);
-      jest.spyOn(crossChainTxSrv as any, "sendExoTransaction").mockResolvedValue(undefined);
+      jest.spyOn(crossChainTxSrv as any, "sendImuaTransaction").mockResolvedValue(undefined);
 
-      await (crossChainTxSrv as any).processBtcToExo(mockTx);
+      await (crossChainTxSrv as any).processBtcToImua(mockTx);
 
       expect((crossChainTxSrv as any).verifyBtcTransaction).toHaveBeenCalledWith(mockTx);
-      expect((crossChainTxSrv as any).sendExoTransaction).toHaveBeenCalledWith(mockTx);
+      expect((crossChainTxSrv as any).sendImuaTransaction).toHaveBeenCalledWith(mockTx);
     });
 
     it("should throw error if BTC transaction verification fails", async () => {
@@ -127,13 +127,13 @@ describe("CrossChainTxSrv", () => {
 
       jest.spyOn(crossChainTxSrv as any, "verifyBtcTransaction").mockResolvedValue(false);
 
-      await expect((crossChainTxSrv as any).processBtcToExo(mockTx)).rejects.toThrow(
+      await expect((crossChainTxSrv as any).processBtcToImua(mockTx)).rejects.toThrow(
         "BTC transaction verification failed",
       );
     });
   });
 
-  describe("sendExoTransaction", () => {
+  describe("sendImuaTransaction", () => {
     it("should send IMUA transaction successfully", async () => {
       const mockTx = createMockTx();
 
@@ -141,16 +141,16 @@ describe("CrossChainTxSrv", () => {
       const mockTxResponse = { wait: jest.fn().mockResolvedValue({ hash: "txHash" }) };
 
       jest.spyOn(crossChainTxSrv as any, "prepareDepositTransactionData").mockResolvedValue("txData");
-      (mockSignatureExoSrv.prototype.getLocalWallet as jest.Mock).mockReturnValue({ address: "walletAddress" });
-      (mockSignatureExoSrv.prototype.signTransaction as jest.Mock).mockResolvedValue(mockSignedTx);
-      (mockSignatureExoSrv.prototype.sendTransaction as jest.Mock).mockResolvedValue(mockTxResponse);
+      (mockSignatureImuaSrv.prototype.getLocalWallet as jest.Mock).mockReturnValue({ address: "walletAddress" });
+      (mockSignatureImuaSrv.prototype.signTransaction as jest.Mock).mockResolvedValue(mockSignedTx);
+      (mockSignatureImuaSrv.prototype.sendTransaction as jest.Mock).mockResolvedValue(mockTxResponse);
       jest.spyOn(crossChainTxSrv as any, "updateTransactionStatus").mockResolvedValue(undefined);
       jest.spyOn(crossChainTxSrv as any, "storeImuaTransaction").mockResolvedValue(undefined);
 
-      await (crossChainTxSrv as any).sendExoTransaction(mockTx);
+      await (crossChainTxSrv as any).sendImuaTransaction(mockTx);
 
-      expect(mockSignatureExoSrv.prototype.signTransaction).toHaveBeenCalled();
-      expect(mockSignatureExoSrv.prototype.sendTransaction).toHaveBeenCalled();
+      expect(mockSignatureImuaSrv.prototype.signTransaction).toHaveBeenCalled();
+      expect(mockSignatureImuaSrv.prototype.sendTransaction).toHaveBeenCalled();
       expect((crossChainTxSrv as any).updateTransactionStatus).toHaveBeenCalledWith(mockTx.txTag, Status.Processing);
       expect((crossChainTxSrv as any).storeImuaTransaction).toHaveBeenCalled();
     });
@@ -160,7 +160,7 @@ describe("CrossChainTxSrv", () => {
 
       jest.spyOn(crossChainTxSrv as any, "prepareDepositTransactionData").mockRejectedValue(new Error("Prepare error"));
 
-      await expect((crossChainTxSrv as any).sendExoTransaction(mockTx)).rejects.toThrow("Prepare error");
+      await expect((crossChainTxSrv as any).sendImuaTransaction(mockTx)).rejects.toThrow("Prepare error");
     });
   });
 

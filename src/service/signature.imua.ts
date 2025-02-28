@@ -9,14 +9,14 @@ import { Signer as CsEthersSigner } from "@cubist-labs/cubesigner-sdk-ethers-v6"
  * Service class for handling transaction signing, supporting both local and remote signing methods.
  * It now includes integration with CubeSigner for secure remote transaction signing.
  */
-export class SignatureExoSrv {
+export class SignatureImuaSrv {
   private readonly useLocalSigning: boolean;
   private localWallet: Wallet | null = null;
   private cubeSignerClient: cs.CubeSignerClient | null = null;
   private cubeSigner: CsEthersSigner | null = null;
 
   /**
-   * Constructs the SignatureExoSrv.
+   * Constructs the SignatureImuaSrv.
    * @param {boolean} [useLocalSigning=false] - Flag to use local signing.  If false, CubeSigner will be used.
    */
   constructor(useLocalSigning: boolean = false) {

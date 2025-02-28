@@ -1,24 +1,29 @@
 # Bitcoin Deposit Transaction Format Specification for Imua Staking
 
 ## Overview
+
 This specification defines the required transaction format for depositing BTC into the Imua staking system. All deposit transactions, whether initial or subsequent, must strictly follow this format to be considered valid by the system.
 
 ## Transaction Structure Requirements
 
 ### Inputs
+
 - Must have one or more inputs
 - No inputs can be from the vault address
 - First input's address is considered the depositor's Bitcoin address
 
 ### Outputs
+
 Must include the following required outputs (in any order):
 
 1. **Vault Output**
+
    - Recipient: Vault address
    - Amount: Must be >= minimum required amount
    - Exactly one vault output allowed
 
 2. **OP_RETURN Output**
+
    - Must contain exactly 20 bytes representing an Imua address
    - Format: `OP_RETURN <20-byte Imua address>`
    - Scriptpubkey format: "6a14{20 bytes}"
@@ -34,25 +39,30 @@ Must include the following required outputs (in any order):
 ## Address Registration Rules
 
 ### First-time Deposits
+
 - If the Bitcoin address has no registered Imua address:
   - The OP_RETURN output establishes the Bitcoin → Imua address mapping
   - This mapping is permanent and cannot be changed
   - The system will register this mapping before processing the deposit
 
 ### Subsequent Deposits
+
 - If the Bitcoin address has a registered Imua address:
   - OP_RETURN must contain the same Imua address as initially registered
   - Any mismatch will cause the transaction to be rejected
   - The deposit will be credited to the registered Imua address
 
 ### Address Change Policy
+
 - Address mappings are permanent and immutable
 - To use a different Imua address:
   - Must use a new Bitcoin address
   - Must perform a new first-time deposit from that address
 
 ## Validation Process
+
 The system validates deposit transactions by:
+
 1. Confirming transaction has required confirmations
 2. Verifying no inputs are from vault address
 3. Checking for exactly one vault output with sufficient amount

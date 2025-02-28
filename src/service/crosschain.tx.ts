@@ -2,12 +2,8 @@ import { ethers } from "ethers";
 import { createLogger } from "../utils/logger";
 import { DBHelper } from "../utils/dbhelper";
 import { btcConfig, imuaChainConfig } from "../config/config";
-import { SignatureExoSrv } from "./signature.imua";
-import {
-  calculateBtcTransactionId,
-  execBtcPrincipalTransaction,
-  execBtcRewardTransaction,
-} from "../cubist/transaction";
+import { SignatureImuaSrv } from "./signature.imua";
+import { execBtcPrincipalTransaction, execBtcRewardTransaction } from "../cubist/transaction";
 import { ClientChain, ClientChainId, CrossChainTx, StakeMsg, Status } from "../types/crossChainTxTypes";
 import utxoGatewayABI from "../abi/utxogateway.json";
 
@@ -23,7 +19,7 @@ export class CrossChainTxSrv {
   private logger: ReturnType<typeof createLogger>;
   private readonly imuaProvider: ethers.JsonRpcProvider;
   private utxoContract: ethers.Contract;
-  private signatureExoSrv: SignatureExoSrv;
+  private signatureImuaSrv: SignatureImuaSrv;
   private timer: NodeJS.Timeout | null = null;
   private isMonitoringActive = true;
   private readonly isDebug = true;
@@ -49,10 +45,10 @@ export class CrossChainTxSrv {
     // Initialize Imua provider and contract
     this.imuaProvider = new ethers.JsonRpcProvider(imuaChainConfig.IMUA_RPC);
     this.utxoContract = new ethers.Contract(imuaChainConfig.CONTRACT_ADDRESS, utxoGatewayABI, this.imuaProvider);
-    this.signatureExoSrv = new SignatureExoSrv(true);
+    this.signatureImuaSrv = new SignatureImuaSrv(true);
 
     // Check witness authorization
-    this.checkWitnessAuthorization().catch(error => {
+    this.checkWitnessAuthorization().catch((error) => {
       this.logger.error("Witness authorization check failed:", { error });
       process.exit(1);
     });
@@ -152,7 +148,7 @@ export class CrossChainTxSrv {
         throw new Error("next nonce is less than 1");
       }
       const pendingTxs = await this.getDepositPendingTransactions(nextNonce - BigInt(1));
-      pendingTxs.forEach(tx => {
+      pendingTxs.forEach((tx) => {
         this.logger.info(`Pending transaction: ${tx.txTag}, nonce: ${tx.nonce}`);
       });
       if (pendingTxs.length === 0) return;
@@ -163,7 +159,7 @@ export class CrossChainTxSrv {
         this.logger.info(`Next nonce to be processed: ${nextNonce}`);
 
         // Find matching stake message
-        const txToProcess = pendingTxs.find(tx => BigInt(tx.nonce) === nextNonce);
+        const txToProcess = pendingTxs.find((tx) => BigInt(tx.nonce) === nextNonce);
         if (!txToProcess) {
           this.logger.info(`No more messages to process for current nonce: ${nextNonce}`);
           // No more messages to process for current nonce
@@ -180,16 +176,15 @@ export class CrossChainTxSrv {
             await this.processDepositTransaction(txToProcess);
             const newNextNonce = await this.utxoContract.nextInboundNonce(ClientChainId.BTC);
             if (newNextNonce <= nextNonce) {
-              throw new Error(`Stake message not processed: new next nonce still ${newNextNonce}, expected > ${nextNonce + BigInt(1)}`);
+              throw new Error(
+                `Stake message not processed: new next nonce still ${newNextNonce}, expected > ${nextNonce + BigInt(1)}`,
+              );
             }
             await this.updateTransactionStatus(txToProcess.txTag, Status.Success, "deposit", "btc");
             break; // Success, move to next message
           } catch (error) {
             attempts++;
-            this.logger.warn(
-              `Failed to process stake message for nonce ${nextNonce}, attempt ${attempts}:`,
-              error
-            );
+            this.logger.warn(`Failed to process stake message for nonce ${nextNonce}, attempt ${attempts}:`, error);
 
             // Check if someone else processed it
             const newNonce = await this.utxoContract.nextInboundNonce(ClientChainId.BTC);
@@ -199,7 +194,7 @@ export class CrossChainTxSrv {
             }
 
             // Wait before retry
-            await new Promise(resolve => setTimeout(resolve, retryDelay));
+            await new Promise((resolve) => setTimeout(resolve, retryDelay));
           }
         }
       }
@@ -241,7 +236,7 @@ export class CrossChainTxSrv {
     } catch (error) {
       this.logger.error("Error getDepositPendingTransactions:", {
         error,
-        targetNonce
+        targetNonce,
       });
       return [];
     }
@@ -328,7 +323,7 @@ export class CrossChainTxSrv {
   private async convertToInterchainMsg(tx: CrossChainTx): Promise<StakeMsg> {
     return {
       clientChainId: ClientChainId[tx.fromChain],
-      clientTxId: ethers.getBytes('0x' + tx.txId),
+      clientTxId: ethers.getBytes("0x" + tx.txId),
       nonce: Number(tx.nonce),
       clientAddress: ethers.toUtf8Bytes(tx.fromAddress),
       imuaAddress: tx.toAddress.toLowerCase(),
@@ -363,7 +358,7 @@ export class CrossChainTxSrv {
 
     try {
       if (ClientChain[tx.fromChain] === ClientChain.BTC && ClientChain[tx.toChain] === ClientChain.IMUA) {
-        await this.processBtcToExo(tx);
+        await this.processBtcToImua(tx);
         this.logger.info("Deposit transaction is processing:", { txTag: tx.txTag });
       } else {
         this.logger.error(`Unsupported chain combination for deposit: ${tx.fromChain} to ${tx.toChain}`);
@@ -409,7 +404,7 @@ export class CrossChainTxSrv {
 
     try {
       if (tx.fromChain === ClientChain.IMUA && tx.toChain === ClientChain.BTC) {
-        await this.processExoToBtc(tx);
+        await this.processImuaToBtc(tx);
         this.logger.info("processWithdrawTransaction is processing:", { txTag: tx.txTag });
       } else {
         this.logger.error(`Unsupported chain combination for withdraw: ${tx.fromChain} to ${tx.toChain}`);
@@ -429,7 +424,7 @@ export class CrossChainTxSrv {
    * @private
    * @param {CrossChainTx} tx - The transaction to process
    */
-  private async processBtcToExo(tx: CrossChainTx): Promise<void> {
+  private async processBtcToImua(tx: CrossChainTx): Promise<void> {
     this.logger.info("Processing BTC to IMUA transaction:", { txTag: tx.txTag });
 
     const btcTxVerified = await this.verifyBtcTransaction(tx);
@@ -439,7 +434,7 @@ export class CrossChainTxSrv {
     }
 
     // prepare transaction data and send to imua.
-    await this.sendExoTransaction(tx);
+    await this.sendImuaTransaction(tx);
   }
 
   /**
@@ -447,10 +442,10 @@ export class CrossChainTxSrv {
    * @private
    * @param {CrossChainTx} tx - The transaction to process
    */
-  private async processExoToBtc(tx: CrossChainTx): Promise<void> {
+  private async processImuaToBtc(tx: CrossChainTx): Promise<void> {
     this.logger.info("Processing IMUA to BTC transaction:", { txTag: tx.txTag });
-    const isExoTxNonceValid = await this.verifyExoTxNonce(tx);
-    if (!isExoTxNonceValid) {
+    const isImuaTxNonceValid = await this.verifyImuaTxNonce(tx);
+    if (!isImuaTxNonceValid) {
       throw new Error(`IMUA transaction nonce verification failed for txTag: ${tx.txTag}`);
     }
 
@@ -461,7 +456,7 @@ export class CrossChainTxSrv {
       // If processNextPegOutRequest succeeds, proceed with BTC transaction
       await this.sendBtcTransaction(tx);
     } catch (error) {
-      this.logger.error("Error in processExoToBtc:", {
+      this.logger.error("Error in processImuaToBtc:", {
         txTag: tx.txTag,
         error: error instanceof Error ? error.message : "Unknown error",
       });
@@ -488,7 +483,7 @@ export class CrossChainTxSrv {
    * @param {CrossChainTx} tx - The transaction to verify
    * @returns {Promise<boolean>} Whether the transaction nonce is valid
    */
-  private async verifyExoTxNonce(tx: CrossChainTx): Promise<boolean> {
+  private async verifyImuaTxNonce(tx: CrossChainTx): Promise<boolean> {
     this.logger.info("Verifying IMUA tx nonce:", { txTag: tx.txTag });
     try {
       const currentNonce = await this.getOutboundNonce(tx.toChain);
@@ -514,7 +509,6 @@ export class CrossChainTxSrv {
     }
   }
 
-
   /**
    * Prepares the transaction data for a deposit transaction.
    * @private
@@ -525,7 +519,7 @@ export class CrossChainTxSrv {
     try {
       const witnessAddr = imuaChainConfig.WITNESS_ADDRESS;
       const stakeMsg = await this.convertToInterchainMsg(tx);
-      const signature = await this.signatureExoSrv.signMessageABI(stakeMsg);
+      const signature = await this.signatureImuaSrv.signMessageABI(stakeMsg);
       return this.utxoContract.interface.encodeFunctionData("processStakeMessage", [witnessAddr, stakeMsg, signature]);
     } catch (error) {
       this.logger.error("Error preparing deposit transaction data:", {
@@ -542,13 +536,13 @@ export class CrossChainTxSrv {
    * @private
    * @param {CrossChainTx} tx - The transaction to send
    */
-  private async sendExoTransaction(tx: CrossChainTx): Promise<void> {
+  private async sendImuaTransaction(tx: CrossChainTx): Promise<void> {
     this.logger.info("Sending IMUA transaction:", { txTag: tx.txTag });
 
     try {
       // 1. Prepare the transaction data
       const data = await this.prepareDepositTransactionData(tx);
-      const fromAddress = this.signatureExoSrv.getLocalWallet()?.address;
+      const fromAddress = this.signatureImuaSrv.getLocalWallet()?.address;
       const toAddress = this.utxoContract.target;
 
       // 2. Estimate gas
@@ -571,15 +565,15 @@ export class CrossChainTxSrv {
       };
 
       // 5. Sign the transaction
-      const signedTx = await this.signatureExoSrv.signTransaction(txObject);
-      this.logger.info("sendExoTransaction: signTransaction successfully ", signedTx);
+      const signedTx = await this.signatureImuaSrv.signTransaction(txObject);
+      this.logger.info("sendImuaTransaction: signTransaction successfully ", signedTx);
 
       // 6. Send the transaction
       // TODO: anvil doesn't support broadcastTransaction method now.
       // refer to https://github.com/foundry-rs/foundry/issues/6951.
 
       // const txResponse = await this.imuaProvider.broadcastTransaction(signedTx);
-      const txResponse = await this.signatureExoSrv.sendTransaction(txObject); // for test.
+      const txResponse = await this.signatureImuaSrv.sendTransaction(txObject); // for test.
 
       // 7. update db status.
       await this.updateTransactionStatus(tx.txTag, Status.Processing, "deposit", "btc");
@@ -594,7 +588,7 @@ export class CrossChainTxSrv {
         throw new Error("Transaction failed");
       }
 
-      this.logger.info("sendExoTransaction: sent successfully:", { txTag: tx.txTag, txHash: receipt?.hash });
+      this.logger.info("sendImuaTransaction: sent successfully:", { txTag: tx.txTag, txHash: receipt?.hash });
     } catch (error) {
       this.logger.error("Error sending Deposit IMUA transaction:", {
         txTag: tx.txTag,
@@ -679,11 +673,7 @@ export class CrossChainTxSrv {
    * @param {ethers.TransactionReceipt} receipt - The transaction receipt
    * @param {string} data - The transaction data
    */
-  private async storeImuaTransaction(
-    txTag: string,
-    receipt: ethers.TransactionReceipt,
-    data: string,
-  ): Promise<void> {
+  private async storeImuaTransaction(txTag: string, receipt: ethers.TransactionReceipt, data: string): Promise<void> {
     try {
       const status = receipt.status === 1 ? Status.Success : receipt.status === 0 ? Status.Failed : Status.Processing;
       const sql = ` INSERT INTO t_deposit_imua_txs (tx_id, tx_tag, block_number, status, tx_data)
@@ -777,7 +767,7 @@ export class CrossChainTxSrv {
       const data = this.utxoContract.interface.encodeFunctionData("processNextPegOutRequest", [clientChainId]);
 
       // Get wallet address for transaction signing
-      const fromAddress = this.signatureExoSrv.getLocalWallet()?.address;
+      const fromAddress = this.signatureImuaSrv.getLocalWallet()?.address;
       const toAddress = this.utxoContract.target;
 
       // Estimate gas for the transaction
@@ -808,14 +798,14 @@ export class CrossChainTxSrv {
       });
 
       // Sign the transaction with the local wallet
-      const signedTx = await this.signatureExoSrv.signTransaction(txObject);
+      const signedTx = await this.signatureImuaSrv.signTransaction(txObject);
       this.logger.debug("Transaction signed successfully", {
         signedTx: signedTx,
         requestId,
       });
 
       // Broadcast the signed transaction to the network
-      const txResponse = await this.signatureExoSrv.sendTransaction(txObject);
+      const txResponse = await this.signatureImuaSrv.sendTransaction(txObject);
 
       // Wait for transaction confirmation
       const receipt = await txResponse.wait();
@@ -918,7 +908,7 @@ export class CrossChainTxSrv {
             bytes32BtcTxId,
           ]);
 
-          const fromAddress = this.signatureExoSrv.getLocalWallet()?.address;
+          const fromAddress = this.signatureImuaSrv.getLocalWallet()?.address;
           const toAddress = this.utxoContract.target;
 
           // Estimate gas
@@ -941,11 +931,11 @@ export class CrossChainTxSrv {
           };
 
           // Sign the transaction
-          const signedTx = await this.signatureExoSrv.signTransaction(txObject);
+          const signedTx = await this.signatureImuaSrv.signTransaction(txObject);
           this.logger.info("processSuccessfulWithdraws: signTransaction successfully ", signedTx);
 
           // Send the transaction
-          const txResponse = await this.signatureExoSrv.sendTransaction(txObject);
+          const txResponse = await this.signatureImuaSrv.sendTransaction(txObject);
 
           // Wait for the transaction to be mined
           const receipt = await txResponse.wait();
@@ -1385,14 +1375,14 @@ export class CrossChainTxSrv {
     });
 
     // Handle uncaught exceptions
-    process.on('uncaughtException', (error) => {
-      this.logger.error('Uncaught Exception:', error);
+    process.on("uncaughtException", (error) => {
+      this.logger.error("Uncaught Exception:", error);
       this.stop();
     });
 
     // Handle unhandled promise rejections
-    process.on('unhandledRejection', (reason, promise) => {
-      this.logger.error('Unhandled Rejection at:', promise, 'reason:', reason);
+    process.on("unhandledRejection", (reason, promise) => {
+      this.logger.error("Unhandled Rejection at:", promise, "reason:", reason);
       this.stop();
     });
   }
@@ -1429,7 +1419,6 @@ export class CrossChainTxSrv {
       setTimeout(() => {
         process.exit(0);
       }, 1000);
-
     } catch (error) {
       this.logger.error("Error during shutdown:", error);
       // Force exit after error

@@ -112,13 +112,13 @@ export interface EventData {
   depositorClientChainAddr?: string;
 
   // Optional: Imua address of the depositor
-  depositorExoAddr?: string;
+  depositorImuaAddr?: string;
 
   // Optional: Btc address of the withdrawer
   withdrawerClientChainAddr?: string;
 
   // Optional: Imua address of the withdrawer
-  withdrawerExoAddr?: string;
+  withdrawerImuaAddr?: string;
 
   // Optional: Imua address of the witness
   witness?: string;
