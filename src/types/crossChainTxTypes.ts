@@ -28,7 +28,7 @@ export interface StakeMsg {
   nonce: number;
   clientTxId: Uint8Array | string; // client chain tx id(bytes32)
   clientAddress: Uint8Array | string; // The address of the depositor on the source chain
-  imuaAddress: string; // The address of the depositor on the Imua chain
+  imuachainAddress: string; // The address of the depositor on the Imua chain
   operator: string; // The operator to delegate to, would only deposit to imua address if operator is empty
   amount: ethers.BigNumberish; // Deposit amount
 }
@@ -38,7 +38,7 @@ export const StakeMsgSchema = [
   { name: "nonce", type: "uint64" },
   { name: "clientTxId", type: "bytes32" },
   { name: "clientAddress", type: "bytes" },
-  { name: "imuaAddress", type: "address" },
+  { name: "imuachainAddress", type: "address" },
   { name: "operator", type: "string" },
   { name: "amount", type: "uint256" },
 ] as const;

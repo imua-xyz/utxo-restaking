@@ -326,26 +326,10 @@ export class CrossChainTxSrv {
       clientTxId: ethers.getBytes("0x" + tx.txId),
       nonce: Number(tx.nonce),
       clientAddress: ethers.toUtf8Bytes(tx.fromAddress),
-      imuaAddress: tx.toAddress.toLowerCase(),
+      imuachainAddress: tx.toAddress.toLowerCase(),
       operator: "",
       amount: tx.amount,
     };
-  }
-
-  /**
-   * Gets the nextInboundNonce for a given address.
-   * @private
-   * @param {ClientChain} clientChain - The clientChain to get the nextInboundNonce for
-   * @returns {Promise<number>} The nextInboundNonce
-   */
-  private async getNextInboundNonce(clientChain: ClientChain): Promise<number> {
-    try {
-      const cleintChainId = ClientChainId[clientChain];
-      return await this.utxoContract.nextInboundNonce(cleintChainId);
-    } catch (error) {
-      this.logger.error("Error getting nextInboundNonce:", { clientChain, error });
-      throw new Error("Failed to get nextInboundNonce");
-    }
   }
 
   /**
