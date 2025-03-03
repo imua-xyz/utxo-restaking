@@ -566,7 +566,7 @@ export class CrossChainTxSrv {
       const receipt = await txResponse.wait();
 
       // 9. Store imua transaction in db
-      await this.storeImuaTransaction(tx.txTag, receipt!, data);
+      await this.storeImuaTransaction(tx.txTag, tx.nonce, receipt!, data);
 
       if (!receipt || !receipt.status) {
         throw new Error("Transaction failed");
@@ -657,12 +657,17 @@ export class CrossChainTxSrv {
    * @param {ethers.TransactionReceipt} receipt - The transaction receipt
    * @param {string} data - The transaction data
    */
-  private async storeImuaTransaction(txTag: string, receipt: ethers.TransactionReceipt, data: string): Promise<void> {
+  private async storeImuaTransaction(
+    txTag: string,
+    nonce: bigint,
+    receipt: ethers.TransactionReceipt,
+    data: string,
+  ): Promise<void> {
     try {
       const status = receipt.status === 1 ? Status.Success : receipt.status === 0 ? Status.Failed : Status.Processing;
-      const sql = ` INSERT INTO t_deposit_imua_txs (tx_id, tx_tag, block_number, status, tx_data)
-        VALUES (?, ?, ?, ?, ?) `;
-      const params = [receipt.hash, txTag, receipt.blockNumber, status, data];
+      const sql = ` INSERT INTO t_deposit_imua_txs (tx_id, tx_tag,nonce, block_number, status, tx_data)
+        VALUES (?, ?, ?, ?, ?, ?) `;
+      const params = [receipt.hash, txTag, nonce, receipt.blockNumber, status, data];
 
       const results = await DBHelper.queryMysql(sql, params);
       this.logger.log("Imua transaction stored successfully:", results);
