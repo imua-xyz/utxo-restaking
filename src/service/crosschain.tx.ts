@@ -323,7 +323,7 @@ export class CrossChainTxSrv {
   private async convertToInterchainMsg(tx: CrossChainTx): Promise<StakeMsg> {
     return {
       clientChainId: ClientChainId[tx.fromChain],
-      clientTxId: ethers.getBytes("0x" + tx.txId),
+      clientTxId: ethers.getBytes(tx.txId),
       nonce: Number(tx.nonce),
       clientAddress: ethers.toUtf8Bytes(tx.fromAddress),
       imuachainAddress: tx.toAddress.toLowerCase(),

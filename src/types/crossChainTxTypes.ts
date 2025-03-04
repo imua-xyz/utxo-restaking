@@ -105,20 +105,20 @@ export interface EventData {
   //Optional: requestId for withdrawpincipal or withdrawreward
   requestId?: string;
 
-  // Optional: Bitcoin transaction tag
-  btcTxTag?: string;
+  // Optional: Bitcoin transaction id
+  clientTxId?: string;
 
   // Optional: Btc address of the depositor
   depositorClientChainAddr?: string;
 
   // Optional: Imua address of the depositor
-  depositorImuaAddr?: string;
+  depositorImAddr?: string;
 
   // Optional: Btc address of the withdrawer
   withdrawerClientChainAddr?: string;
 
   // Optional: Imua address of the withdrawer
-  withdrawerImuaAddr?: string;
+  withdrawerImAddr?: string;
 
   // Optional: Imua address of the witness
   witness?: string;

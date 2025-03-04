@@ -445,7 +445,7 @@ class MonitorBtcSrv {
         const crossChainTx: CrossChainTx = {
           nonce: nextNonce,
           txTag: txTag,
-          txId: tx.txid,
+          txId: "0x" + tx.txid,
           vout: vout,
           fromChain: ClientChain.BTC,
           toChain: ClientChain.IMUA,
