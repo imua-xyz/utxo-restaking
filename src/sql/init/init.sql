@@ -42,10 +42,10 @@ CREATE TABLE `t_deposit_btc_txs` (
     UNIQUE KEY `idx_tx_id_vout` (`tx_id`, `vout`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- Table: t_deposit_exo_txs
--- Purpose: Stores information about EXO deposit transactions
-DROP TABLE IF EXISTS `t_deposit_exo_txs`;
-CREATE TABLE `t_deposit_exo_txs` (
+-- Table: t_deposit_imua_txs
+-- Purpose: Stores information about IMUA deposit transactions
+DROP TABLE IF EXISTS `t_deposit_imua_txs`;
+CREATE TABLE `t_deposit_imua_txs` (
     `id` INT NOT NULL AUTO_INCREMENT,
     `nonce` BIGINT UNSIGNED NOT NULL,
     `tx_id` VARCHAR(255) NOT NULL,
@@ -61,10 +61,10 @@ CREATE TABLE `t_deposit_exo_txs` (
     UNIQUE KEY `idx_tx_tag` (`tx_tag`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- Table: t_withdraw_exo_txs
--- Purpose: Stores information about EXO withdrawal transactions
-DROP TABLE IF EXISTS `t_withdraw_exo_txs`;
-CREATE TABLE `t_withdraw_exo_txs` (
+-- Table: t_withdraw_imua_txs
+-- Purpose: Stores information about IMUA withdrawal transactions
+DROP TABLE IF EXISTS `t_withdraw_imua_txs`;
+CREATE TABLE `t_withdraw_imua_txs` (
     `id` INT AUTO_INCREMENT PRIMARY KEY,
     `nonce` BIGINT UNSIGNED NOT NULL,
     `tx_tag` VARCHAR(255) NOT NULL,
@@ -77,7 +77,7 @@ CREATE TABLE `t_withdraw_exo_txs` (
     `fee` DECIMAL(65, 18) NOT NULL,
     `tx_time` DATETIME NOT NULL,
     `status` ENUM('pending', 'processing','success', 'failed') NOT NULL,
-    `type` ENUM('undefined','pricipal', 'reward') NOT NULL,
+    `type` ENUM('undefined','principal', 'reward') NOT NULL,
     `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     UNIQUE KEY `idx_nonce` (`nonce`),
@@ -113,10 +113,10 @@ CREATE TABLE `t_processed_txs` (
     `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- Table: t_scanned_exo_blocks
--- Purpose: Tracks the last scanned EXO block to resume scanning from the correct point
-DROP TABLE IF EXISTS `t_scanned_exo_blocks`;
-CREATE TABLE `t_scanned_exo_blocks` (
+-- Table: t_scanned_imua_blocks
+-- Purpose: Tracks the last scanned IMUA block to resume scanning from the correct point
+DROP TABLE IF EXISTS `t_scanned_imua_blocks`;
+CREATE TABLE `t_scanned_imua_blocks` (
     `id` INT AUTO_INCREMENT PRIMARY KEY,
     `block_number` BIGINT NOT NULL,
     `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP

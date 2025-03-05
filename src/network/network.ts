@@ -492,7 +492,7 @@ export async function getBlockHeader(blockHash: string, baseUrl: string): Promis
  * @param {any} tx - The transaction to submit.
  * @param {any} proof - The proof for the transaction.
  * @param {string} opReturn - The OP_RETURN data.
- * @param {string} exoAddress - The EXO address.
+ * @param {string} imuaAddress - The IMUA address.
  * @returns {Promise<void>} A promise that resolves when the submission is complete.
  * @throws {Error} If submitting to the cross-chain bridge fails.
  */
@@ -500,12 +500,12 @@ export async function submitToCrossChainBridge(
   tx: any,
   proof: any,
   opReturn: string,
-  exoAddress: string,
+  imuaAddress: string,
 ): Promise<void> {
   try {
     const resp = await superagent
       .post("https://crosschainbridge.example.com/submit")
-      .send({ tx, proof, opReturn, exoAddress });
+      .send({ tx, proof, opReturn, imuaAddress });
     console.log("Submitted to cross-chain bridge:", resp.body);
   } catch (error) {
     console.error("Error submitting to cross-chain bridge:", error);
@@ -520,7 +520,11 @@ export async function submitToCrossChainBridge(
  * @param {string} targetTxId - Get txs newer than this tx
  * @returns {Promise<any[]>} Transactions newer than targetTxId
  */
-export async function getNewerConfirmedTxs(address: string, baseUrl: string, targetTxId?: string): Promise<ConfirmedBTCTransaction[]> {
+export async function getNewerConfirmedTxs(
+  address: string,
+  baseUrl: string,
+  targetTxId?: string,
+): Promise<ConfirmedBTCTransaction[]> {
   let allTxs: any[] = [];
   let lastSeenTxId: string | undefined;
   let reachedTargetBlock = false;
@@ -538,14 +542,14 @@ export async function getNewerConfirmedTxs(address: string, baseUrl: string, tar
       });
 
       if (txs.length === 0) break;
-      
+
       // First filter confirmed txs, then get their indices
-      const confirmedTxs = txs.filter(tx => tx.status.confirmed);
+      const confirmedTxs = txs.filter((tx) => tx.status.confirmed);
       for (const tx of confirmedTxs) {
         tx.status.txIndex = await getTxIndexInBlock(tx.txid, baseUrl);
         allTxs.push(tx);
       }
-      
+
       lastSeenTxId = txs[txs.length - 1].txid;
     }
     return allTxs;
@@ -572,7 +576,7 @@ export async function getNewerConfirmedTxs(address: string, baseUrl: string, tar
 
     if (txs.length === 0) break;
 
-    const confirmedTxs = txs.filter(tx => tx.status.confirmed);
+    const confirmedTxs = txs.filter((tx) => tx.status.confirmed);
     for (const tx of confirmedTxs) {
       if (tx.status.block_height && tx.status.block_height < targetBlockHeight) {
         reachedTargetBlock = true;
