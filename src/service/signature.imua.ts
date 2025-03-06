@@ -1,5 +1,5 @@
 import { TransactionRequest, Wallet, ethers } from "ethers";
-import { exoChainConfig } from "../config/config";
+import { imuaChainConfig } from "../config/config";
 import { StakeMsg, StakeMsgSchema } from "../types/crossChainTxTypes";
 import * as cs from "@cubist-labs/cubesigner-sdk";
 import * as csFs from "@cubist-labs/cubesigner-sdk-fs-storage";
@@ -9,14 +9,14 @@ import { Signer as CsEthersSigner } from "@cubist-labs/cubesigner-sdk-ethers-v6"
  * Service class for handling transaction signing, supporting both local and remote signing methods.
  * It now includes integration with CubeSigner for secure remote transaction signing.
  */
-export class SignatureExoSrv {
+export class SignatureImuaSrv {
   private readonly useLocalSigning: boolean;
   private localWallet: Wallet | null = null;
   private cubeSignerClient: cs.CubeSignerClient | null = null;
   private cubeSigner: CsEthersSigner | null = null;
 
   /**
-   * Constructs the SignatureExoSrv.
+   * Constructs the SignatureImuaSrv.
    * @param {boolean} [useLocalSigning=false] - Flag to use local signing.  If false, CubeSigner will be used.
    */
   constructor(useLocalSigning: boolean = false) {
@@ -33,12 +33,12 @@ export class SignatureExoSrv {
   }
 
   /**
-   * Initializes the local wallet using the private key and provider from exoChainConfig.
+   * Initializes the local wallet using the private key and provider from imuaChainConfig.
    * @private
    */
   private initializeLocalWallet() {
-    const privateKey = exoChainConfig.WALLET_PRIV_KEY;
-    const provider = new ethers.JsonRpcProvider(exoChainConfig.EXOCORE_RPC);
+    const privateKey = imuaChainConfig.WALLET_PRIV_KEY;
+    const provider = new ethers.JsonRpcProvider(imuaChainConfig.IMUA_RPC);
     this.localWallet = new Wallet(privateKey, provider);
   }
 
@@ -56,11 +56,11 @@ export class SignatureExoSrv {
 
     // Assuming you have a way to determine the user's Ethereum address (e.g., from configuration or user input).
     // Replace 'FROM_ADDRESS' with the actual address.
-    const fromAddress = exoChainConfig.WITNESS_ADDRESS;
+    const fromAddress = imuaChainConfig.WITNESS_ADDRESS;
     if (!fromAddress) {
       throw new Error("FROM_ADDRESS must be configured for use with CubeSigner.");
     }
-    const provider = new ethers.JsonRpcProvider(exoChainConfig.EXOCORE_RPC);
+    const provider = new ethers.JsonRpcProvider(imuaChainConfig.IMUA_RPC);
     this.cubeSigner = new CsEthersSigner(fromAddress, this.cubeSignerClient, { provider });
   }
 

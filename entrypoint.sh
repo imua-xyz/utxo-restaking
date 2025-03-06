@@ -8,11 +8,11 @@ case "$SERVICE_NAME" in
   "bridge")
     ts-node src/service/crosschain.tx.ts
     ;;
-  "exo")
-    ts-node src/service/monitor.exo.ts
+  "imua")
+    ts-node src/service/monitor.imua.ts
     ;;
   *)
-    echo "Error: Unknown service name. Please set SERVICE_NAME to 'btc', 'bridge', or 'exo'."
+    echo "Error: Unknown service name. Please set SERVICE_NAME to 'btc', 'bridge', or 'imua'."
     exit 1
     ;;
 esac

@@ -61,13 +61,13 @@ services:
           "require('http').get('http://localhost:3001/health', (res) => { process.exit(res.statusCode === 200 ? 0 : 1) })",
         ]
 
-  exo:
+  imua:
     <<: *service-template
     environment:
-      - SERVICE_NAME=exo
+      - SERVICE_NAME=imua
       - DB_HOST=mysql_db
       - DB_PORT=3306
-    command: ["ts-node", "src/service/monitor.exo.ts"]
+    command: ["ts-node", "src/service/monitor.imua.ts"]
     healthcheck:
       <<: *healthcheck-template
       test:

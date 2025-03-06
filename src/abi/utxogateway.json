@@ -123,7 +123,7 @@
   },
   {
     "type": "function",
-    "name": "EXO_ADDRESS_PREFIX",
+    "name": "IMUA_ADDRESS_PREFIX",
     "inputs": [],
     "outputs": [
       {
@@ -385,7 +385,7 @@
         "internalType": "enum UTXOGatewayStorage.ClientChainID"
       },
       {
-        "name": "exocoreAddress",
+        "name": "imuachainAddress",
         "type": "address",
         "internalType": "address"
       }
@@ -401,7 +401,7 @@
   },
   {
     "type": "function",
-    "name": "getExocoreAddress",
+    "name": "getImuachainAddress",
     "inputs": [
       {
         "name": "clientChainId",
@@ -1050,7 +1050,7 @@
             "internalType": "bytes"
           },
           {
-            "name": "exocoreAddress",
+            "name": "imuachainAddress",
             "type": "address",
             "internalType": "address"
           },
@@ -1143,7 +1143,7 @@
             "internalType": "bytes"
           },
           {
-            "name": "exocoreAddress",
+            "name": "imuachainAddress",
             "type": "address",
             "internalType": "address"
           },
@@ -1220,7 +1220,7 @@
             "internalType": "bytes"
           },
           {
-            "name": "exocoreAddress",
+            "name": "imuachainAddress",
             "type": "address",
             "internalType": "address"
           },
@@ -1361,7 +1361,7 @@
         "internalType": "bytes"
       },
       {
-        "name": "exocoreAddress",
+        "name": "imAddress",
         "type": "address",
         "indexed": true,
         "internalType": "address"
@@ -1389,7 +1389,7 @@
       {
         "name": "clientChainId",
         "type": "uint8",
-        "indexed": false,
+        "indexed": true,
         "internalType": "enum UTXOGatewayStorage.ClientChainID"
       }
     ],
@@ -1402,7 +1402,7 @@
       {
         "name": "clientChainId",
         "type": "uint8",
-        "indexed": false,
+        "indexed": true,
         "internalType": "enum UTXOGatewayStorage.ClientChainID"
       }
     ],
@@ -1457,7 +1457,7 @@
         "internalType": "enum UTXOGatewayStorage.ClientChainID"
       },
       {
-        "name": "exoDelegator",
+        "name": "imDelegator",
         "type": "address",
         "indexed": true,
         "internalType": "address"
@@ -1488,7 +1488,7 @@
         "internalType": "enum UTXOGatewayStorage.ClientChainID"
       },
       {
-        "name": "exoDelegator",
+        "name": "imDelegator",
         "type": "address",
         "indexed": true,
         "internalType": "address"
@@ -1521,11 +1521,11 @@
       {
         "name": "clientTxId",
         "type": "bytes32",
-        "indexed": false,
+        "indexed": true,
         "internalType": "bytes32"
       },
       {
-        "name": "depositorExoAddr",
+        "name": "depositorImAddr",
         "type": "address",
         "indexed": true,
         "internalType": "address"
@@ -1571,7 +1571,7 @@
       {
         "name": "clientTxId",
         "type": "bytes32",
-        "indexed": false,
+        "indexed": true,
         "internalType": "bytes32"
       },
       {
@@ -1598,6 +1598,25 @@
         "type": "uint8",
         "indexed": false,
         "internalType": "uint8"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "MinProofsUpdated",
+    "inputs": [
+      {
+        "name": "oldNumber",
+        "type": "uint256",
+        "indexed": true,
+        "internalType": "uint256"
+      },
+      {
+        "name": "newNumber",
+        "type": "uint256",
+        "indexed": true,
+        "internalType": "uint256"
       }
     ],
     "anonymous": false
@@ -1653,7 +1672,7 @@
       {
         "name": "pegOutTxId",
         "type": "bytes32",
-        "indexed": false,
+        "indexed": true,
         "internalType": "bytes32"
       }
     ],
@@ -1723,25 +1742,6 @@
   },
   {
     "type": "event",
-    "name": "RequiredProofsUpdated",
-    "inputs": [
-      {
-        "name": "oldRequired",
-        "type": "uint256",
-        "indexed": false,
-        "internalType": "uint256"
-      },
-      {
-        "name": "newRequired",
-        "type": "uint256",
-        "indexed": false,
-        "internalType": "uint256"
-      }
-    ],
-    "anonymous": false
-  },
-  {
-    "type": "event",
     "name": "StakeMsgExecuted",
     "inputs": [
       {
@@ -1753,11 +1753,11 @@
       {
         "name": "nonce",
         "type": "uint64",
-        "indexed": false,
+        "indexed": true,
         "internalType": "uint64"
       },
       {
-        "name": "exocoreAddress",
+        "name": "imAddress",
         "type": "address",
         "indexed": true,
         "internalType": "address"
@@ -1778,7 +1778,7 @@
       {
         "name": "txid",
         "type": "bytes32",
-        "indexed": false,
+        "indexed": true,
         "internalType": "bytes32"
       }
     ],
@@ -1808,7 +1808,7 @@
         "internalType": "enum UTXOGatewayStorage.ClientChainID"
       },
       {
-        "name": "exoDelegator",
+        "name": "imDelegator",
         "type": "address",
         "indexed": true,
         "internalType": "address"
@@ -1848,7 +1848,7 @@
       {
         "name": "clientChainId",
         "type": "uint8",
-        "indexed": false,
+        "indexed": true,
         "internalType": "enum UTXOGatewayStorage.ClientChainID"
       },
       {
@@ -1867,7 +1867,7 @@
       {
         "name": "clientChainId",
         "type": "uint8",
-        "indexed": false,
+        "indexed": true,
         "internalType": "enum UTXOGatewayStorage.ClientChainID"
       },
       {
@@ -1896,7 +1896,7 @@
         "internalType": "uint64"
       },
       {
-        "name": "withdrawerExoAddr",
+        "name": "withdrawerImAddr",
         "type": "address",
         "indexed": true,
         "internalType": "address"
@@ -1939,7 +1939,7 @@
         "internalType": "uint64"
       },
       {
-        "name": "withdrawerExoAddr",
+        "name": "withdrawerImAddr",
         "type": "address",
         "indexed": true,
         "internalType": "address"
@@ -2099,7 +2099,7 @@
   },
   {
     "type": "error",
-    "name": "RegisterClientChainToExocoreFailed",
+    "name": "RegisterClientChainToImuachainFailed",
     "inputs": [
       {
         "name": "clientChainId",
