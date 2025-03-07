@@ -66,5 +66,7 @@ export function convertToBigDecimal(amount: BigNumber): string {
   const decimalValue = bigNumber.dividedBy(new BigNumber(10).pow(18));
 
   // Convert to string and remove trailing zeros and decimal point (if any)
-  return decimalValue.toFixed().replace(/\.?0+$/, "");
+  const result = decimalValue.toFixed().replace(/\.?0+$/, "");
+
+  return result || "0";
 }

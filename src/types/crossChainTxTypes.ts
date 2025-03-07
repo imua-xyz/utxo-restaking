@@ -2,38 +2,54 @@
 
 import { ethers } from "ethers";
 
-// Chain ID constants
-export const CLIENT_BTC_CHAINID = 111;
-export const EXOCORE_CHAINID = 2;
-
-export interface InterchainMsg {
-  srcChainID: number;
-  dstChainID: number;
-  srcAddress: Uint8Array | string;
-  dstAddress: Uint8Array | string;
-  token: string;
-  amount: ethers.BigNumberish;
-  nonce: number;
-  txTag: Uint8Array | string;
-  payload: Uint8Array | string;
+export enum ClientChain {
+  IMUA = "IMUA",
+  BTC = "BTC",
+  DOGE = "DOGE",
 }
 
-export const InterchainMsgSchema = [
-  { name: "srcChainID", type: "uint32" },
-  { name: "dstChainID", type: "uint32" },
-  { name: "srcAddress", type: "bytes" },
-  { name: "dstAddress", type: "bytes" },
-  { name: "token", type: "address" },
-  { name: "amount", type: "uint256" },
+export const ClientChainId: Record<ClientChain, number> = {
+  [ClientChain.IMUA]: 0,
+  [ClientChain.BTC]: 1,
+  [ClientChain.DOGE]: 2,
+} as const;
+
+export interface PegOutRequest {
+  clientChainId: number;
+  nonce: number;
+  requester: string;
+  clientAddress: string; // bytes in Solidity maps to string in TypeScript
+  amount: bigint;
+  withdrawType: number;
+}
+
+export interface StakeMsg {
+  clientChainId: number; // ClientChainID
+  nonce: number;
+  clientTxId: Uint8Array | string; // client chain tx id(bytes32)
+  clientAddress: Uint8Array | string; // The address of the depositor on the source chain
+  imuachainAddress: string; // The address of the depositor on the Imua chain
+  operator: string; // The operator to delegate to, would only deposit to imua address if operator is empty
+  amount: ethers.BigNumberish; // Deposit amount
+}
+
+export const StakeMsgSchema = [
+  { name: "clientChainId", type: "uint8" },
   { name: "nonce", type: "uint64" },
-  { name: "txTag", type: "bytes" },
-  { name: "payload", type: "bytes" },
+  { name: "clientTxId", type: "bytes32" },
+  { name: "clientAddress", type: "bytes" },
+  { name: "imuachainAddress", type: "address" },
+  { name: "operator", type: "string" },
+  { name: "amount", type: "uint256" },
 ] as const;
 
 /**
  * Interface for cross-chain transactions
  */
 export interface CrossChainTx {
+  /** Nonce of the transaction */
+  nonce: bigint;
+
   /** Unique identifier: lowercase(txId-vout) */
   txTag: string;
 
@@ -44,10 +60,10 @@ export interface CrossChainTx {
   vout?: number;
 
   /** Source chain */
-  fromChain: string;
+  fromChain: ClientChain;
 
   /** Destination chain */
-  toChain: string;
+  toChain: ClientChain;
 
   /** Source address */
   fromAddress: string;
@@ -55,11 +71,14 @@ export interface CrossChainTx {
   /** Destination address */
   toAddress: string;
 
+  /** Vault address */
+  vaultAddress: string;
+
   /** Transaction amount */
-  amount: string;
+  amount: bigint;
 
   /** Transaction fee */
-  fee: string;
+  fee: bigint;
 
   /** Transaction time */
   txTime: Date;
@@ -73,8 +92,9 @@ export interface CrossChainTx {
 
 // Define the structure for event data
 export interface EventData {
+  clientChainId: string;
   // Token involved in the event
-  token: string;
+  token?: string;
 
   // Amount of tokens involved in the event
   amount: string;
@@ -85,28 +105,28 @@ export interface EventData {
   //Optional: requestId for withdrawpincipal or withdrawreward
   requestId?: string;
 
-  // Optional: Bitcoin transaction tag
-  btcTxTag?: string;
+  // Optional: Bitcoin transaction id
+  clientTxId?: string;
 
   // Optional: Btc address of the depositor
-  depositorBtcAddr?: string;
+  depositorClientChainAddr?: string;
 
-  // Optional: Exocore address of the depositor
-  depositorExoAddr?: string;
+  // Optional: Imua address of the depositor
+  depositorImAddr?: string;
 
   // Optional: Btc address of the withdrawer
-  withdrawerBtcAddr?: string;
+  withdrawerClientChainAddr?: string;
 
-  // Optional: Exocore address of the withdrawer
-  withdrawerExoAddr?: string;
+  // Optional: Imua address of the withdrawer
+  withdrawerImAddr?: string;
 
-  // Optional: Exocore address of the witness
+  // Optional: Imua address of the witness
   witness?: string;
 
-  // Optional: Exocore transaction id
+  // Optional: Imua transaction id
   txId?: string;
 
-  // Optional: Exocore transaction time
+  // Optional: Imua transaction time
   txTime?: string;
 }
 

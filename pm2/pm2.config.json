@@ -1,0 +1,19 @@
+{
+  "apps": [
+    {
+      "name": "btcsrv",
+      "script": "dist/service/monitor.btc.js",
+      "watch": false
+    },
+    {
+      "name": "bridgesrv",
+      "script": "dist/service/crosschain.tx.js",
+      "watch": false
+    },
+    {
+      "name": "imuasrv",
+      "script": "dist/service/monitor.imua.js",
+      "watch": false
+    }
+  ]
+}

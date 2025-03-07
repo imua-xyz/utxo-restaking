@@ -14,6 +14,28 @@ interface ErrorResponse {
   };
 }
 
+interface BTCTransaction {
+  txid: string;
+  vin: any[];
+  vout: any[];
+  fee: bigint;
+  status: {
+    confirmed: boolean;
+    block_height?: number;
+    block_time?: number;
+    txIndex?: number;
+  };
+}
+
+interface ConfirmedBTCTransaction extends BTCTransaction {
+  status: {
+    confirmed: true;
+    block_height: number;
+    block_time: number;
+    txIndex: number;
+  };
+}
+
 const MAX_RETRIES = 3;
 const RETRY_DELAY = 1000; // 1 second
 
@@ -180,7 +202,7 @@ export async function getAddressTxHistory(address: string, baseUrl: string, last
 export async function getBlockHeight(baseUrl: string): Promise<number> {
   try {
     const response = await superagent.get(`${baseUrl}/blocks/tip/height`);
-    return response.body;
+    return parseInt(response.text);
   } catch (error) {
     console.error("Error fetching block height:", error);
     throw new Error("Failed to fetch block height");
@@ -336,6 +358,24 @@ export async function getTransactionDetails(txid: string, baseUrl: string): Prom
 }
 
 /**
+ * Fetches the transaction index in its block using the merkle proof.
+ *
+ * @param {string} txid - The transaction ID to get the index for.
+ * @param {string} baseUrl - The base URL of the API endpoint.
+ * @returns {Promise<number>} A promise that resolves with the transaction index, or -1 if not found.
+ * @throws {Error} If fetching transaction index fails after all retries.
+ */
+export async function getTxIndexInBlock(txid: string, baseUrl: string): Promise<number> {
+  try {
+    const resp = await superagent.get(`${baseUrl}/tx/${txid}/merkle-proof`);
+    return resp.body.pos;
+  } catch (error) {
+    console.error(`Error getting tx index for ${txid}:`, error);
+    return -1;
+  }
+}
+
+/**
  * Creates a promise that resolves after a specified number of milliseconds.
  * This function can be used to introduce a delay in async functions.
  * @param {number} ms - The number of milliseconds to delay.
@@ -452,7 +492,7 @@ export async function getBlockHeader(blockHash: string, baseUrl: string): Promis
  * @param {any} tx - The transaction to submit.
  * @param {any} proof - The proof for the transaction.
  * @param {string} opReturn - The OP_RETURN data.
- * @param {string} exoAddress - The EXO address.
+ * @param {string} imuaAddress - The IMUA address.
  * @returns {Promise<void>} A promise that resolves when the submission is complete.
  * @throws {Error} If submitting to the cross-chain bridge fails.
  */
@@ -460,15 +500,107 @@ export async function submitToCrossChainBridge(
   tx: any,
   proof: any,
   opReturn: string,
-  exoAddress: string,
+  imuaAddress: string,
 ): Promise<void> {
   try {
     const resp = await superagent
       .post("https://crosschainbridge.example.com/submit")
-      .send({ tx, proof, opReturn, exoAddress });
+      .send({ tx, proof, opReturn, imuaAddress });
     console.log("Submitted to cross-chain bridge:", resp.body);
   } catch (error) {
     console.error("Error submitting to cross-chain bridge:", error);
     throw new Error("Failed to submit to cross-chain bridge");
   }
+}
+
+/**
+ * Fetches latest confirmed transactions until finding target transaction's block
+ * @param {string} address - The vault address
+ * @param {string} baseUrl - The base URL of the API
+ * @param {string} targetTxId - Get txs newer than this tx
+ * @returns {Promise<any[]>} Transactions newer than targetTxId
+ */
+export async function getNewerConfirmedTxs(
+  address: string,
+  baseUrl: string,
+  targetTxId?: string,
+): Promise<ConfirmedBTCTransaction[]> {
+  let allTxs: any[] = [];
+  let lastSeenTxId: string | undefined;
+  let reachedTargetBlock = false;
+
+  if (!targetTxId) {
+    // Get full tx history
+    while (true) {
+      const url = lastSeenTxId
+        ? `${baseUrl}/address/${address}/txs/chain/${lastSeenTxId}`
+        : `${baseUrl}/address/${address}/txs`;
+
+      const txs = await retryOperation(async () => {
+        const resp = await superagent.get(url).timeout({ response: 5000, deadline: 60000 });
+        return resp.body as BTCTransaction[];
+      });
+
+      if (txs.length === 0) break;
+
+      // First filter confirmed txs, then get their indices
+      const confirmedTxs = txs.filter((tx) => tx.status.confirmed);
+      for (const tx of confirmedTxs) {
+        tx.status.txIndex = await getTxIndexInBlock(tx.txid, baseUrl);
+        allTxs.push(tx);
+      }
+
+      lastSeenTxId = txs[txs.length - 1].txid;
+    }
+    return allTxs;
+  }
+
+  // First get target tx's block height and index
+  const targetTx = await retryOperation(async () => {
+    const resp = await superagent.get(`${baseUrl}/tx/${targetTxId}`).timeout({ response: 5000, deadline: 60000 });
+    return resp.body;
+  });
+  const targetBlockHeight = targetTx.status.block_height;
+  const targetTxIndex = await getTxIndexInBlock(targetTxId, baseUrl);
+
+  // Collect all relevant txs
+  while (!reachedTargetBlock) {
+    const url = lastSeenTxId
+      ? `${baseUrl}/address/${address}/txs/chain/${lastSeenTxId}`
+      : `${baseUrl}/address/${address}/txs`;
+
+    const txs = await retryOperation(async () => {
+      const resp = await superagent.get(url).timeout({ response: 5000, deadline: 60000 });
+      return resp.body as BTCTransaction[];
+    });
+
+    if (txs.length === 0) break;
+
+    const confirmedTxs = txs.filter((tx) => tx.status.confirmed);
+    for (const tx of confirmedTxs) {
+      if (tx.status.block_height && tx.status.block_height < targetBlockHeight) {
+        reachedTargetBlock = true;
+        break;
+      }
+
+      if (tx.status.block_height && tx.status.block_height > targetBlockHeight) {
+        // Get index for tx from newer blocks
+        tx.status.txIndex = await getTxIndexInBlock(tx.txid, baseUrl);
+        allTxs.push(tx);
+      } else if (tx.status.block_height && tx.status.block_height === targetBlockHeight) {
+        // Get index for tx in same block
+        const txIndex = await getTxIndexInBlock(tx.txid, baseUrl);
+        tx.status.txIndex = txIndex;
+        if (txIndex > targetTxIndex) {
+          allTxs.push(tx);
+        }
+      }
+    }
+
+    if (!reachedTargetBlock) {
+      lastSeenTxId = txs[txs.length - 1].txid;
+    }
+  }
+
+  return allTxs;
 }

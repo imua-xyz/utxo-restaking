@@ -18,23 +18,29 @@ function getEnv(name: string, fallback?: string | null): string | null {
 }
 
 /**
- * Configuration for the Exocore chain.
+ * Configuration for the Imua chain.
  */
-export const exoChainConfig = {
+export const imuaChainConfig = {
   /**
-   * The RPC endpoint for the Exocore chain.
+   * The RPC endpoint for the Imua chain.
    */
-  get EXOCORE_RPC() {
-    return getEnv("EXOCORE_RPC")!.trim();
+  get IMUA_RPC() {
+    return getEnv("IMUA_RPC")!.trim();
   },
   /**
-   * The contract address on the Exocore chain.
+   * The contract address on the Imua chain.
    */
   get CONTRACT_ADDRESS() {
     return getEnv("CONTRACT_ADDRESS")!.trim();
   },
   /**
-   * The private key for the wallet on the Exocore chain.
+   * The witness address on the Imua chain.
+   */
+  get WITNESS_ADDRESS() {
+    return getEnv("WITNESS_ADDRESS")!.trim();
+  },
+  /**
+   * The private key for the wallet on the Imua chain.
    */
   get WALLET_PRIV_KEY() {
     return getEnv("WALLET_PRIV_KEY")!.trim();
@@ -80,6 +86,14 @@ export const btcConfig = {
   get BTC_DECIMALS() {
     return parseInt(getEnv("BTC_DECIMALS", "8")!.trim(), 10);
   },
+
+  /**
+   * The minimum number of confirmations for Bitcoin transactions.
+   * Default is 6 if not specified in the environment.
+   */
+  get MIN_CONFIRMATIONS() {
+    return parseInt(getEnv("MIN_CONFIRMATIONS", "6")!.trim(), 10);
+  },
 };
 /**
  * Configuration for Bitcoin transfers.
@@ -114,5 +128,17 @@ export const cubeSignerConfig = {
    */
   get CUBE_SIGNER_TOKEN() {
     return getEnv("CUBE_SIGNER_TOKEN", null);
+  },
+};
+
+/**
+ * Configuration for the database connection.
+ */
+export const dbConfig = {
+  /**
+   * The database connection URI.
+   */
+  get DB_URL() {
+    return getEnv("DB_URL")!.trim();
   },
 };
