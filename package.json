@@ -11,6 +11,7 @@
     "rebuild": "npm run clean && npm ci && npm run build",
     "prestart": "npm run build",
     "start": "node ./dist/index.js",
+    "start-xrp": "ts-node src/service/monitor.xrp.ts",
     "start-btc": "ts-node src/service/monitor.btc.ts",
     "start-bridge": "ts-node src/service/crosschain.tx.ts",
     "start-imua": "ts-node src/service/monitor.imua.ts",
@@ -25,6 +26,7 @@
   "description": "utxo-restaking",
   "devDependencies": {
     "@types/jest": "^29.5.14",
+    "@types/lodash": "^4.17.16",
     "@types/node": "^20.14.2",
     "@types/superagent": "^8.1.9",
     "@types/ws": "^8.5.14",
@@ -47,6 +49,7 @@
     "dotenv": "^16.4.7",
     "glob": "^10.4.2",
     "superagent": "^10.1.1",
-    "winston-daily-rotate-file": "^5.0.0"
+    "winston-daily-rotate-file": "^5.0.0",
+    "xrpl": "^4.2.0"
   }
 }
