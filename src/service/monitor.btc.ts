@@ -557,8 +557,6 @@ class MonitorBtcSrv {
    * @returns {Promise<void>}
    */
   private async monitorTransactions(address: string): Promise<void> {
-    const baseUrl = btcConfig.BITCOIN_RPC;
-
     try {
       const [depositResult, withdrawResult] = await Promise.allSettled([
         this.processDepositTransactions(),
