@@ -26,18 +26,20 @@ export interface PegOutRequest {
 export interface StakeMsg {
   clientChainId: number; // ClientChainID
   nonce: number;
-  clientTxId: Uint8Array | string; // client chain tx id(bytes32)
-  clientAddress: Uint8Array | string; // The address of the depositor on the source chain
+  clientTxId: string; // client chain tx id(bytes32 in hex format)
+  clientAccountId: string; // Now bytes32 value(bytes32 in hex format)
+  clientAccountType: number; // Added field for account type
   imuachainAddress: string; // The address of the depositor on the Imua chain
-  operator: string; // The operator to delegate to, would only deposit to imua address if operator is empty
-  amount: ethers.BigNumberish; // Deposit amount
+  operator: string; // The operator(bech32 format) to delegate to, would only deposit to imua address if operator is empty
+  amount: bigint;
 }
 
 export const StakeMsgSchema = [
   { name: "clientChainId", type: "uint8" },
   { name: "nonce", type: "uint64" },
   { name: "clientTxId", type: "bytes32" },
-  { name: "clientAddress", type: "bytes" },
+  { name: "clientAccountId", type: "bytes32" },
+  { name: "clientAccountType", type: "uint8" },
   { name: "imuachainAddress", type: "address" },
   { name: "operator", type: "string" },
   { name: "amount", type: "uint256" },

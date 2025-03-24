@@ -6,6 +6,7 @@ import { SignatureImuaSrv } from "./signature.imua";
 import { execBtcPrincipalTransaction, execBtcRewardTransaction } from "../cubist/transaction";
 import { ClientChain, ClientChainId, CrossChainTx, StakeMsg, Status } from "../types/crossChainTxTypes";
 import utxoGatewayABI from "../abi/utxogateway.json";
+import { parseClientAccount } from "../utils/bitcoinAddress";
 
 /**
  * CrossChainTxSrv
@@ -321,11 +322,13 @@ export class CrossChainTxSrv {
    * @returns {Promise<StakeMsg>} The interchain message
    */
   private async convertToInterchainMsg(tx: CrossChainTx): Promise<StakeMsg> {
+    const {clientAccountId, clientAccountType} = parseClientAccount(tx.fromAddress);
     return {
       clientChainId: ClientChainId[tx.fromChain],
-      clientTxId: ethers.getBytes(tx.txId),
+      clientTxId: tx.txId,
       nonce: Number(tx.nonce),
-      clientAddress: ethers.toUtf8Bytes(tx.fromAddress),
+      clientAccountId: clientAccountId,
+      clientAccountType: clientAccountType,
       imuachainAddress: tx.toAddress.toLowerCase(),
       operator: "",
       amount: tx.amount,

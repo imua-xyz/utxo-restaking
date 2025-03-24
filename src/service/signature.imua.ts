@@ -179,29 +179,55 @@ export class SignatureImuaSrv {
    */
   async signMessageABI(msg: StakeMsg): Promise<string> {
     if (!this.localWallet) {
-      throw new Error("Local wallet is not initialized");
+      throw new Error("local wallet is not initialized");
     }
+    try {
+      // Convert client tx ID to bytes32 format
+      const clientTxIdBytes32 = ethers.getBytes(msg.clientTxId);
+      const clientAccountIdBytes32 = ethers.getBytes(msg.clientAccountId);
 
-    const abiCoder = new ethers.AbiCoder();
-    const encodedMessage = abiCoder.encode(
-      StakeMsgSchema.map((field) => field.type),
-      StakeMsgSchema.map((field) => {
-        const value = msg[field.name as keyof StakeMsg];
-        if (field.type === "bytes") {
-          return value instanceof Uint8Array ? value : ethers.toUtf8Bytes(value as string);
-        }
-        return value;
-      }),
-    );
+      // check that both clientTxIdBytes32 and clientAccountIdBytes32 should have the correct length
+      if (clientTxIdBytes32.length !== 32 || clientAccountIdBytes32.length !== 32) {
+        throw new Error(`invalid bytes32 representation for client tx id or account id`)
+      }
 
-    const messageHash = ethers.keccak256(encodedMessage);
-    const signature = await this.localWallet.signMessage(ethers.getBytes(messageHash));
+      // Prepare values array
+      const values = [
+        msg.clientChainId,
+        clientTxIdBytes32,
+        msg.nonce,
+        clientAccountIdBytes32,
+        msg.clientAccountType, // Added clientAccountType
+        msg.imuachainAddress,
+        msg.operator,
+        msg.amount,
+      ];
 
-    console.log(`Message Hash: ${messageHash} \nSignature: ${signature}`);
-    const signatureBytes = this.signatureToBytes(signature);
-    console.log("Signature as bytes:", signatureBytes);
+      // Encode parameters and hash them
+      const encodedParams = ethers.AbiCoder.defaultAbiCoder().encode(
+        StakeMsgSchema.map((field) => field.type), 
+        values
+      );
+      const messageHash = ethers.keccak256(encodedParams);
 
-    return signature;
+      // Sign the message hash
+      const signature = await this.localWallet.signMessage(ethers.getBytes(messageHash));
+      
+      // Log the signing details
+      console.log("Stake message signed", {
+        messageHash,
+        signature,
+        clientChainId: msg.clientChainId,
+        nonce: msg.nonce,
+        clientAccountId: msg.clientAccountId,
+        clientAccountType: msg.clientAccountType // Log clientAccountType
+      });
+
+      return signature;
+    } catch (error) {
+      console.error("Error signing message", { error });
+      throw error;
+    }
   }
 
   /**
