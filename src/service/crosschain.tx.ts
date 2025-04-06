@@ -595,26 +595,28 @@ export class CrossChainTxSrv {
    * @throws {Error} If there's an error during the transaction process.
    */
   private async sendBtcTransaction(tx: CrossChainTx): Promise<void> {
-    this.logger.info("Initiating BTC withdrawal transaction:", { txTag: tx.txTag });
+    this.logger.info("Initiating BTC withdrawal transaction:", { imuaWithdrawNonce: tx.nonce, imuaTxId: tx.txId });
     try {
       // Execute the transaction directly
       const broadcastTxId = await this.executeBtcTransaction(tx);
 
       // Store transaction details
       await Promise.all([
-        this.storeBtcTransaction(tx.txTag, broadcastTxId, "withdraw"),
+        this.storeBtcTransaction(String(tx.nonce), broadcastTxId, "principal"),
         this.updateTransactionStatus(tx.txTag, Status.Processing, "withdraw", "imua"),
       ]);
 
       this.logger.info("BTC transaction completed successfully:", {
-        txTag: tx.txTag,
-        broadcastTxId,
+        imuaWithdrawNonce: tx.nonce,
+        imuaTxId: tx.txId,
+        btcTxId: broadcastTxId,
         status: Status.Processing,
       });
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
       this.logger.error("BTC withdrawal transaction failed:", {
-        txTag: tx.txTag,
+        imuaWithdrawNonce: tx.nonce,
+        imuaTxId: tx.txId,
         error: errorMessage,
         stack: error instanceof Error ? error.stack : undefined,
       });
@@ -685,19 +687,19 @@ export class CrossChainTxSrv {
   /**
    * Stores a BTC transaction in the database.
    * @private
-   * @param {string} txTag - The transaction tag
+   * @param {string} nonce - The transaction  nonce
    * @param {string} btcTxId - The BTC transaction ID
-   * @param {"deposit" | "withdraw"} type - The type of transaction
+   * @param {"principal" | "reward"} type - The type of transaction
    */
-  private async storeBtcTransaction(txTag: string, btcTxId: string, type: "deposit" | "withdraw"): Promise<void> {
+  private async storeBtcTransaction(nonce: string, btcTxId: string, type: "principal" | "reward"): Promise<void> {
     try {
-      const sql = `INSERT INTO t_${type}_btc_txs (tx_id, tx_tag, status) VALUES (?, ?, ?)`;
-      const params = [btcTxId, txTag, Status.Processing];
+      const sql = `INSERT INTO t_${type}_btc_txs (nonce, tx_id, type, status) VALUES (?, ?, ?, ?)`;
+      const params = [nonce, btcTxId, type, Status.Processing];
 
       const results = await DBHelper.queryMysql(sql, params);
 
       this.logger.info("BTC transaction stored:", {
-        txTag,
+        nonce,
         btcTxId,
         type,
         insertId: results.insertId,
@@ -706,7 +708,7 @@ export class CrossChainTxSrv {
       });
     } catch (error) {
       this.logger.error("Error storing BTC transaction:", {
-        txTag,
+        nonce,
         btcTxId,
         type,
         error: {
