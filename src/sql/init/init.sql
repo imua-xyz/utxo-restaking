@@ -73,8 +73,8 @@ CREATE TABLE `t_withdraw_imua_txs` (
     `to_chain` VARCHAR(50) NOT NULL,
     `from_address` VARCHAR(255) NOT NULL,
     `to_address` VARCHAR(255) NOT NULL,
-    `amount` DECIMAL(65, 18) NOT NULL,
-    `fee` DECIMAL(65, 18) NOT NULL,
+    `amount` BIGINT UNSIGNED NOT NULL,
+    `fee` BIGINT UNSIGNED NOT NULL,
     `tx_time` DATETIME NOT NULL,
     `status` ENUM('pending', 'processing','success', 'failed') NOT NULL,
     `type` ENUM('undefined','principal', 'reward') NOT NULL,
@@ -91,7 +91,6 @@ DROP TABLE IF EXISTS `t_withdraw_btc_txs`;
 CREATE TABLE `t_withdraw_btc_txs` (
     `id` INT AUTO_INCREMENT PRIMARY KEY,
     `nonce` BIGINT UNSIGNED NOT NULL,
-    `tx_tag` VARCHAR(255) NOT NULL,
     `tx_id` VARCHAR(255) NOT NULL,
     `tx_time` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     `status` ENUM('pending', 'processing','success', 'failed') NOT NULL,
@@ -99,7 +98,6 @@ CREATE TABLE `t_withdraw_btc_txs` (
     `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     UNIQUE KEY `idx_nonce` (`nonce`),
-    UNIQUE KEY `idx_tx_tag` (`tx_tag`),
     UNIQUE KEY `idx_tx_id` (`tx_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 

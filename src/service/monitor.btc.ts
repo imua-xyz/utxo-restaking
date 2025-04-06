@@ -277,7 +277,7 @@ class MonitorBtcSrv {
 
   private async getMaxNonce(): Promise<bigint | null> {
     try {
-      const results = await DBHelper.queryMysql("SELECT MAX(nonce) as max_nonce FROM t_withdraw_btc_txs");
+      const results = await DBHelper.queryMysql("SELECT MAX(nonce) as max_nonce FROM t_deposit_btc_txs");
       return results[0]?.max_nonce ? BigInt(results[0].max_nonce) : null;
     } catch (error) {
       this.logger.error("Error getting max stake nonce:", { error });

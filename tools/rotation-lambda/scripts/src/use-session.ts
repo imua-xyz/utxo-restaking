@@ -1,6 +1,6 @@
 import * as cs from "@cubist-labs/cubesigner-sdk";
 import * as csSm from "@cubist-labs/cubesigner-sdk-secretsmanager-storage";
-import outputs from '../../cdk/outputs.json';
+import outputs from "../../cdk/outputs.json";
 
 /**
  * Uses the session stored in the secret created by CDK
