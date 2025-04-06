@@ -22,7 +22,6 @@ export class CrossChainTxSrv {
   private signatureImuaSrv: SignatureImuaSrv;
   private timer: NodeJS.Timeout | null = null;
   private isMonitoringActive = true;
-  private readonly isDebug = true;
 
   /**
    * Creates an instance of CrossChainTxSrv.
@@ -565,12 +564,13 @@ export class CrossChainTxSrv {
       // 8. Wait for the transaction to be mined
       const receipt = await txResponse.wait();
 
-      // 9. Store imua transaction in db
-      await this.storeImuaTransaction(tx.txTag, tx.nonce, receipt!, data);
-
+      // Check if transaction was successful
       if (!receipt || !receipt.status) {
         throw new Error("Transaction failed");
       }
+
+      // 9. Store imua transaction in db
+      await this.storeImuaTransaction(tx.txTag, tx.nonce, receipt!, data);
 
       this.logger.info("sendImuaTransaction: sent successfully:", { txTag: tx.txTag, txHash: receipt?.hash });
     } catch (error) {
@@ -720,22 +720,40 @@ export class CrossChainTxSrv {
   }
 
   /**
-   * Retrieves the transaction IDs and tags of successful withdraw transactions.
+   * Retrieves the transaction IDs and nonce of successful withdraw transactions.
    * @private
-   * @returns {Promise<Array<{ tx_id: string, tx_tag: string }>>} An array of objects containing tx_id and tx_tag of successful transactions. Returns an empty array if an error occurs.
+   * @returns {Promise<Array<{ tx_id: string, nonce: string }>>} An array of objects containing tx_id and nonce of successful transactions. Returns an empty array if an error occurs.
    */
-  private async getSuccessfulWithdrawTransactions(): Promise<Array<{ tx_id: string; tx_tag: string }>> {
+  private async getWithdrawTransactionsByStatus(): Promise<Array<{ tx_id: string; nonce: string }>> {
     try {
-      const sql = "SELECT tx_id, tx_tag FROM t_withdraw_btc_txs WHERE status = 'success'";
-      const results = await DBHelper.queryMysql(sql);
+      // Define status parameters
+      const btcStatus = Status.Success;
+      const imuaStatus = Status.Processing;
 
-      this.logger.info(`Retrieved ${results.length} successful withdraw transactions`);
-      return results.map((result: { tx_id: string; tx_tag: string }) => ({
+      const sql = `
+      SELECT tx_id, nonce
+      FROM t_withdraw_btc_txs
+      WHERE status = ?
+      AND nonce IN (
+        SELECT nonce 
+        FROM t_withdraw_imua_txs 
+        WHERE status = ?
+      ) ORDER BY nonce ASC
+    `;
+
+      const params = [btcStatus, imuaStatus];
+      const results = await DBHelper.queryMysql(sql, params);
+
+      this.logger.info(
+        `Retrieved ${results.length} withdraw transactions with BTC status '${btcStatus}' and IMUA status '${imuaStatus}'`,
+      );
+
+      return results.map((result: { tx_id: string; nonce: string }) => ({
         tx_id: result.tx_id,
-        tx_tag: result.tx_tag,
+        nonce: result.nonce,
       }));
     } catch (error) {
-      this.logger.error("Error in getSuccessfulWithdrawTransactions:", {
+      this.logger.error("Error in getWithdrawTransactionsByStatus:", {
         message: error instanceof Error ? error.message : String(error),
         stack: error instanceof Error ? error.stack : undefined,
       });
@@ -883,12 +901,12 @@ export class CrossChainTxSrv {
    */
   public async processSuccessfulWithdraws(): Promise<void> {
     try {
-      const transactions = await this.getSuccessfulWithdrawTransactions();
+      const transactions = await this.getWithdrawTransactionsByStatus();
       for (const tx of transactions) {
         try {
           const clientChainId = ClientChainId[ClientChain.BTC];
-          const requestNonce = Number(tx.tx_tag);
-          const bytes32BtcTxId = this.btcTxIdToBytes32(tx.tx_id);
+          const requestNonce = Number(tx.nonce);
+          const bytes32BtcTxId = ethers.getBytes(`0x${tx.tx_id.toLowerCase()}`);
 
           // Prepare the transaction data
           const data = this.utxoContract.interface.encodeFunctionData("markPegOutRequestProcessed", [
@@ -928,17 +946,21 @@ export class CrossChainTxSrv {
 
           // Wait for the transaction to be mined
           const receipt = await txResponse.wait();
+          // Check if transaction was successful
+          if (!receipt || receipt.status === 0) {
+            throw new Error("processSuccessfulWithdraws:" + " markPegOutRequestProcessed Transaction failed");
+          }
 
           // Update the transaction status in the database
-          await this.updateTransactionStatus(tx.tx_tag, Status.Success, "withdraw", "imua");
+          await this.updateTxStatusByNonce(tx.nonce, Status.Success, "withdraw", "imua");
 
           this.logger.info("processSuccessfulWithdraws: processed successfully:", {
-            txTag: tx.tx_tag,
+            txTag: tx.nonce,
             txHash: receipt?.hash,
           });
         } catch (error) {
           this.logger.error("Error in processSuccessfulWithdraws:", {
-            txTag: tx.tx_tag,
+            txTag: tx.nonce,
             error: {
               message: error instanceof Error ? error.message : String(error),
               stack: error instanceof Error ? error.stack : undefined,
@@ -955,29 +977,50 @@ export class CrossChainTxSrv {
   }
 
   /**
-   * Convert Bitcoin transaction ID to Ethereum bytes32 format
-   * @param btcTxId Bitcoin transaction ID (hex string)
-   * @returns Ethereum bytes32 formatted string
+   * Updates the status of a transaction in the database.
+   *
+   * @param {string} nonce - The unique identifier of the transaction requested/processed
+   * @param {Status} status - The new status to be set for the transaction.
+   * @param {"deposit" | "withdraw"} type - The type of the transaction (deposit or withdraw).
+   * @param {"btc" | "imua"} chain - The blockchain on which the transaction
+   * occurred (btc or imua).
+   * @returns {Promise<void>} A promise that resolves when the update is complete.
+   * @throws {Error} If there's an error during the database update.
    */
-  private btcTxIdToBytes32(btcTxId: string): string {
-    // Remove '0x' prefix if exists
-    const cleanTxId = btcTxId.replace("0x", "");
+  private async updateTxStatusByNonce(
+    nonce: string,
+    status: Status,
+    type: "deposit" | "withdraw",
+    chain: "btc" | "imua",
+  ): Promise<void> {
+    const tableName = `t_${type}_${chain}_txs`;
+    try {
+      const sql = `UPDATE ${tableName} SET status = ? WHERE nonce = ?`;
+      const params = [status, nonce];
 
-    // Validate transaction ID length (should be 64 characters / 32 bytes)
-    if (cleanTxId.length !== 64) {
-      throw new Error("Invalid Bitcoin transaction ID length");
+      const results = await DBHelper.queryMysql(sql, params);
+
+      this.logger.info("Transaction status updated:", {
+        nonce,
+        status,
+        tableName,
+        affectedRows: results.affectedRows,
+        changedRows: results.changedRows,
+        info: results.info,
+      });
+    } catch (error) {
+      this.logger.error("Error updateTxStatusByNonce:", {
+        nonce,
+        status,
+        tableName,
+        error: {
+          message: error instanceof Error ? error.message : String(error),
+          stack: error instanceof Error ? error.stack : undefined,
+        },
+      });
+
+      throw error;
     }
-
-    // Check if the string contains only valid hex characters
-    if (!/^[0-9a-fA-F]+$/.test(cleanTxId)) {
-      throw new Error("Invalid Bitcoin transaction ID format");
-    }
-
-    // Convert from Bitcoin's little-endian to Ethereum's big-endian format
-    // 1. Split into bytes (2 characters each)
-    // 2. Reverse the byte order
-    // 3. Join back together
-    return "0x" + cleanTxId.match(/.{2}/g)!.reverse().join("");
   }
 
   /**

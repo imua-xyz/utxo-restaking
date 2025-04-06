@@ -1,7 +1,7 @@
-import * as cdk from 'aws-cdk-lib';
-import * as lambda from 'aws-cdk-lib/aws-lambda';
+import * as cdk from "aws-cdk-lib";
+import * as lambda from "aws-cdk-lib/aws-lambda";
 import * as secretsmanager from "aws-cdk-lib/aws-secretsmanager";
-import type { Construct } from 'constructs';
+import type { Construct } from "constructs";
 
 /** Stack that deploys a secret for storing a CubeSigner session and a lambda for refreshing it */
 export class RotationLambdaStack extends cdk.Stack {
@@ -23,7 +23,7 @@ export class RotationLambdaStack extends cdk.Stack {
       runtime: lambda.Runtime.NODEJS_20_X,
       handler: "index.handler",
       description: "Lambda for refreshing a CubeSigner session",
-      code: lambda.Code.fromAsset(`${__dirname}/../../build/rotation-lambda.zip`)
+      code: lambda.Code.fromAsset(`${__dirname}/../../build/rotation-lambda.zip`),
     });
 
     cubeSignerSession.grantWrite(rotationLambda);
@@ -34,6 +34,6 @@ export class RotationLambdaStack extends cdk.Stack {
       automaticallyAfter: cdk.Duration.hours(4),
     });
 
-    new cdk.CfnOutput(this, 'CubeSignerSessionArn', { value: cubeSignerSession.secretArn });
+    new cdk.CfnOutput(this, "CubeSignerSessionArn", { value: cubeSignerSession.secretArn });
   }
 }
