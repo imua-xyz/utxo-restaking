@@ -227,6 +227,30 @@
   },
   {
     "type": "function",
+    "name": "accountIdToType",
+    "inputs": [
+      {
+        "name": "",
+        "type": "uint8",
+        "internalType": "enum UTXOGatewayStorage.ClientChainID"
+      },
+      {
+        "name": "",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint8",
+        "internalType": "uint8"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "activateStakingForClientChain",
     "inputs": [
       {
@@ -358,26 +382,7 @@
   },
   {
     "type": "function",
-    "name": "delegationNonce",
-    "inputs": [
-      {
-        "name": "",
-        "type": "uint8",
-        "internalType": "enum UTXOGatewayStorage.ClientChainID"
-      }
-    ],
-    "outputs": [
-      {
-        "name": "",
-        "type": "uint64",
-        "internalType": "uint64"
-      }
-    ],
-    "stateMutability": "view"
-  },
-  {
-    "type": "function",
-    "name": "getClientAddress",
+    "name": "getClientAccount",
     "inputs": [
       {
         "name": "clientChainId",
@@ -392,9 +397,14 @@
     ],
     "outputs": [
       {
-        "name": "",
-        "type": "bytes",
-        "internalType": "bytes"
+        "name": "accountId",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      },
+      {
+        "name": "accountType",
+        "type": "uint8",
+        "internalType": "uint8"
       }
     ],
     "stateMutability": "view"
@@ -409,9 +419,9 @@
         "internalType": "enum UTXOGatewayStorage.ClientChainID"
       },
       {
-        "name": "clientAddress",
-        "type": "bytes",
-        "internalType": "bytes"
+        "name": "clientAccountId",
+        "type": "bytes32",
+        "internalType": "bytes32"
       }
     ],
     "outputs": [
@@ -460,9 +470,14 @@
             "internalType": "address"
           },
           {
-            "name": "clientAddress",
-            "type": "bytes",
-            "internalType": "bytes"
+            "name": "clientAccountId",
+            "type": "bytes32",
+            "internalType": "bytes32"
+          },
+          {
+            "name": "clientAccountType",
+            "type": "uint8",
+            "internalType": "uint8"
           },
           {
             "name": "amount",
@@ -614,8 +629,8 @@
       },
       {
         "name": "",
-        "type": "bytes",
-        "internalType": "bytes"
+        "type": "bytes32",
+        "internalType": "bytes32"
       }
     ],
     "outputs": [
@@ -833,8 +848,8 @@
     "outputs": [
       {
         "name": "",
-        "type": "bytes",
-        "internalType": "bytes"
+        "type": "bytes32",
+        "internalType": "bytes32"
       }
     ],
     "stateMutability": "view"
@@ -923,9 +938,14 @@
         "internalType": "address"
       },
       {
-        "name": "clientAddress",
-        "type": "bytes",
-        "internalType": "bytes"
+        "name": "clientAccountId",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      },
+      {
+        "name": "clientAccountType",
+        "type": "uint8",
+        "internalType": "uint8"
       },
       {
         "name": "amount",
@@ -996,9 +1016,14 @@
             "internalType": "address"
           },
           {
-            "name": "clientAddress",
-            "type": "bytes",
-            "internalType": "bytes"
+            "name": "clientAccountId",
+            "type": "bytes32",
+            "internalType": "bytes32"
+          },
+          {
+            "name": "clientAccountType",
+            "type": "uint8",
+            "internalType": "uint8"
           },
           {
             "name": "amount",
@@ -1045,9 +1070,14 @@
             "internalType": "bytes32"
           },
           {
-            "name": "clientAddress",
-            "type": "bytes",
-            "internalType": "bytes"
+            "name": "clientAccountId",
+            "type": "bytes32",
+            "internalType": "bytes32"
+          },
+          {
+            "name": "clientAccountType",
+            "type": "uint8",
+            "internalType": "uint8"
           },
           {
             "name": "imuachainAddress",
@@ -1138,9 +1168,14 @@
             "internalType": "bytes32"
           },
           {
-            "name": "clientAddress",
-            "type": "bytes",
-            "internalType": "bytes"
+            "name": "clientAccountId",
+            "type": "bytes32",
+            "internalType": "bytes32"
+          },
+          {
+            "name": "clientAccountType",
+            "type": "uint8",
+            "internalType": "uint8"
           },
           {
             "name": "imuachainAddress",
@@ -1215,9 +1250,14 @@
             "internalType": "bytes32"
           },
           {
-            "name": "clientAddress",
-            "type": "bytes",
-            "internalType": "bytes"
+            "name": "clientAccountId",
+            "type": "bytes32",
+            "internalType": "bytes32"
+          },
+          {
+            "name": "clientAccountType",
+            "type": "uint8",
+            "internalType": "uint8"
           },
           {
             "name": "imuachainAddress",
@@ -1355,10 +1395,16 @@
         "internalType": "enum UTXOGatewayStorage.ClientChainID"
       },
       {
-        "name": "depositor",
-        "type": "bytes",
+        "name": "clientAccountId",
+        "type": "bytes32",
+        "indexed": true,
+        "internalType": "bytes32"
+      },
+      {
+        "name": "clientAccountType",
+        "type": "uint8",
         "indexed": false,
-        "internalType": "bytes"
+        "internalType": "uint8"
       },
       {
         "name": "imAddress",
@@ -1463,6 +1509,12 @@
         "internalType": "address"
       },
       {
+        "name": "clientAccountId",
+        "type": "bytes32",
+        "indexed": true,
+        "internalType": "bytes32"
+      },
+      {
         "name": "operator",
         "type": "string",
         "indexed": false,
@@ -1494,6 +1546,12 @@
         "internalType": "address"
       },
       {
+        "name": "clientAccountId",
+        "type": "bytes32",
+        "indexed": true,
+        "internalType": "bytes32"
+      },
+      {
         "name": "operator",
         "type": "string",
         "indexed": false,
@@ -1521,7 +1579,7 @@
       {
         "name": "clientTxId",
         "type": "bytes32",
-        "indexed": true,
+        "indexed": false,
         "internalType": "bytes32"
       },
       {
@@ -1531,10 +1589,10 @@
         "internalType": "address"
       },
       {
-        "name": "depositorClientChainAddr",
-        "type": "bytes",
-        "indexed": false,
-        "internalType": "bytes"
+        "name": "clientAccountId",
+        "type": "bytes32",
+        "indexed": true,
+        "internalType": "bytes32"
       },
       {
         "name": "amount",
@@ -1609,13 +1667,13 @@
       {
         "name": "oldNumber",
         "type": "uint256",
-        "indexed": true,
+        "indexed": false,
         "internalType": "uint256"
       },
       {
         "name": "newNumber",
         "type": "uint256",
-        "indexed": true,
+        "indexed": false,
         "internalType": "uint256"
       }
     ],
@@ -1666,7 +1724,7 @@
       {
         "name": "requestNonce",
         "type": "uint64",
-        "indexed": true,
+        "indexed": false,
         "internalType": "uint64"
       },
       {
@@ -1697,7 +1755,7 @@
       {
         "name": "requestNonce",
         "type": "uint64",
-        "indexed": true,
+        "indexed": false,
         "internalType": "uint64"
       },
       {
@@ -1707,10 +1765,16 @@
         "internalType": "address"
       },
       {
-        "name": "clientAddress",
-        "type": "bytes",
+        "name": "clientAccountId",
+        "type": "bytes32",
+        "indexed": true,
+        "internalType": "bytes32"
+      },
+      {
+        "name": "clientAccountType",
+        "type": "uint8",
         "indexed": false,
-        "internalType": "bytes"
+        "internalType": "uint8"
       },
       {
         "name": "amount",
@@ -1753,7 +1817,7 @@
       {
         "name": "nonce",
         "type": "uint64",
-        "indexed": true,
+        "indexed": false,
         "internalType": "uint64"
       },
       {
@@ -1791,7 +1855,7 @@
       {
         "name": "txId",
         "type": "bytes32",
-        "indexed": true,
+        "indexed": false,
         "internalType": "bytes32"
       }
     ],
@@ -1812,6 +1876,12 @@
         "type": "address",
         "indexed": true,
         "internalType": "address"
+      },
+      {
+        "name": "clientAccountId",
+        "type": "bytes32",
+        "indexed": true,
+        "internalType": "bytes32"
       },
       {
         "name": "operator",
@@ -1892,7 +1962,7 @@
       {
         "name": "requestId",
         "type": "uint64",
-        "indexed": true,
+        "indexed": false,
         "internalType": "uint64"
       },
       {
@@ -1902,10 +1972,16 @@
         "internalType": "address"
       },
       {
-        "name": "withdrawerClientChainAddr",
-        "type": "bytes",
+        "name": "clientAccountId",
+        "type": "bytes32",
+        "indexed": true,
+        "internalType": "bytes32"
+      },
+      {
+        "name": "clientAccountType",
+        "type": "uint8",
         "indexed": false,
-        "internalType": "bytes"
+        "internalType": "uint8"
       },
       {
         "name": "amount",
@@ -1935,7 +2011,7 @@
       {
         "name": "requestId",
         "type": "uint64",
-        "indexed": true,
+        "indexed": false,
         "internalType": "uint64"
       },
       {
@@ -1945,10 +2021,16 @@
         "internalType": "address"
       },
       {
-        "name": "withdrawerClientChainAddr",
-        "type": "bytes",
+        "name": "clientAccountId",
+        "type": "bytes32",
+        "indexed": true,
+        "internalType": "bytes32"
+      },
+      {
+        "name": "clientAccountType",
+        "type": "uint8",
         "indexed": false,
-        "internalType": "bytes"
+        "internalType": "uint8"
       },
       {
         "name": "amount",
