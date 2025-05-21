@@ -81,7 +81,6 @@ class MonitorImuaSrv {
    * Gracefully stops the MonitorImuaSrv service.
    * - Ensures idempotency: multiple calls to stop() are safe.
    * - Clears timers, removes contract event listeners, and closes providers.
-   * - Optionally closes any other clients (e.g., XRP client).
    * - Ensures all resources are released and logs are flushed before exit.
    * @returns {void}
    */
@@ -326,7 +325,7 @@ class MonitorImuaSrv {
     );
 
     try {
-      await this.updateDepositXrpTxStatus(eventData.clientTxId!, Status.Success);
+      await this.updateDepositBtcTxStatus(eventData.clientTxId!, Status.Success);
 
       this.logger.info("Deposit logged successfully");
     } catch (error) {
@@ -831,7 +830,7 @@ class MonitorImuaSrv {
    * @returns {Promise<void>}
    * @private
    */
-  private async updateDepositXrpTxStatus(clientTxId: string, status: string): Promise<void> {
+  private async updateDepositBtcTxStatus(clientTxId: string, status: string): Promise<void> {
     try {
       await DBHelper.queryMysql("UPDATE t_deposit_btc_txs SET status = ?" + " WHERE tx_id = ?", [status, clientTxId]);
       this.logger.info(`Updated deposit cross-chain transaction status: ${clientTxId} -> ${status}`);

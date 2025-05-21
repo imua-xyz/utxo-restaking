@@ -1,7 +1,7 @@
 #!/bin/bash
 
 # Set image name and tag
-IMAGE_NAME="imua-xrp-restake"
+IMAGE_NAME="imua-btc-restake"
 TAG="22.14.0"
 
 # Build Docker image

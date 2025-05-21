@@ -291,9 +291,7 @@ describe("CrossChainTxSrv", () => {
     });
     it("should handle database errors", async () => {
       mockDBHelper.queryMysql.mockRejectedValue(new Error("DB Error"));
-      await expect(crossChainTxSrv.getTxByStatus(Status.Pending, "deposit", "btc")).rejects.toThrow(
-        "DB Error",
-      );
+      await expect(crossChainTxSrv.getTxByStatus(Status.Pending, "deposit", "btc")).rejects.toThrow("DB Error");
     });
   });
   // New tests for getTransactionHistory

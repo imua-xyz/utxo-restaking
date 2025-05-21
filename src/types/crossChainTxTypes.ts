@@ -52,7 +52,6 @@ export interface CrossChainTx {
   /** Nonce of the transaction */
   nonce: bigint;
 
-
   /** Transaction ID */
   txId: string;
 
