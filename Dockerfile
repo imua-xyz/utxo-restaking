@@ -1,5 +1,5 @@
-# Use Node.js 18.19.1 image as the base image
-FROM node:18.19.1
+# Use Node.js 22.14.0 image as the base image
+FROM node:22.14.0
 
 # Set the working directory
 WORKDIR /app

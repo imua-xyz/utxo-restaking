@@ -1,8 +1,8 @@
 #!/bin/bash
 
 # Set image name and tag
-IMAGE_NAME="imua-utxo-restake"
-TAG="18.19.1"
+IMAGE_NAME="imua-xrp-restake"
+TAG="22.14.0"
 
 # Build Docker image
 echo "Building Docker image..."

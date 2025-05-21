@@ -231,12 +231,11 @@ class MonitorBtcSrv {
   private async saveCrossChainTx(tx: CrossChainTx): Promise<void> {
     try {
       await DBHelper.queryMysql(
-        "INSERT INTO t_deposit_btc_txs (nonce, tx_tag, tx_id, vout, from_chain," +
+        "INSERT INTO t_deposit_btc_txs (nonce, tx_id, vout, from_chain," +
           " to_chain, from_address, to_address,vault_address, amount, fee," +
           " tx_time, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         [
           tx.nonce,
-          tx.txTag,
           tx.txId,
           tx.vout,
           tx.fromChain,
@@ -251,7 +250,7 @@ class MonitorBtcSrv {
         ],
       );
     } catch (error) {
-      this.logger.error(`Error saving cross-chain transaction ${tx.txTag} to database:`, { error });
+      this.logger.error(`Error saving cross-chain transaction ${tx.txId} to database:`, { error });
     }
   }
 
@@ -444,7 +443,6 @@ class MonitorBtcSrv {
 
         const crossChainTx: CrossChainTx = {
           nonce: nextNonce,
-          txTag: txTag,
           txId: "0x" + tx.txid,
           vout: vout,
           fromChain: ClientChain.BTC,

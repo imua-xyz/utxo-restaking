@@ -33,7 +33,6 @@ describe("CrossChainTxSrv", () => {
 
   const createMockTx = (overrides: Partial<CrossChainTx> = {}): CrossChainTx => ({
     nonce: 1n,
-    txTag: "b2c4366e29da536bd1ca5ac1790ba1d3a5e706a2b5e2674dee2678a669432ffc-3",
     txId: "b2c4366e29da536bd1ca5ac1790ba1d3a5e706a2b5e2674dee2678a669432ffc",
     fromChain: ClientChain.BTC,
     toChain: ClientChain.IMUA,
@@ -49,8 +48,8 @@ describe("CrossChainTxSrv", () => {
   describe("getDepositPendingTransactions", () => {
     it("should return pending deposit transactions", async () => {
       const mockRows = [
-        createMockTx({ txTag: "b2c4366e29da536bd1ca5ac1790ba1d3a5e706a2b5e2674dee2678a669432ffc-3" }),
-        createMockTx({ txTag: "102f5578c65f78cda5b1c4b35b58281b66c27a4929bb4f938fd15fa8f2d1c58b-1" }),
+        createMockTx({ txId: "b2c4366e29da536bd1ca5ac1790ba1d3a5e706a2b5e2674dee2678a669432ffc" }),
+        createMockTx({ txId: "102f5578c65f78cda5b1c4b35b58281b66c27a4929bb4f938fd15fa8f2d1c58b" }),
       ];
       mockDBHelper.queryMysql.mockResolvedValue(mockRows);
 
@@ -58,8 +57,8 @@ describe("CrossChainTxSrv", () => {
 
       console.log(result);
       expect(result.length).toBe(2);
-      // expect(result[0].txTag).toBe('b2c4366e29da536bd1ca5ac1790ba1d3a5e706a2b5e2674dee2678a669432ffc-3');
-      // expect(result[1].txTag).toBe('102f5578c65f78cda5b1c4b35b58281b66c27a4929bb4f938fd15fa8f2d1c58b-1');
+      // expect(result[0].txId).toBe('b2c4366e29da536bd1ca5ac1790ba1d3a5e706a2b5e2674dee2678a669432ffc-3');
+      // expect(result[1].txId).toBe('102f5578c65f78cda5b1c4b35b58281b66c27a4929bb4f938fd15fa8f2d1c58b-1');
       // expect(mockDBHelper.queryMysql).toHaveBeenCalledWith(
       //   "SELECT * FROM" + " t_deposit_btc_txs WHERE status = ? AND to_address = ?",
       //   [Status.Pending, "tb1qpgk5kcsyh5vem49n4dsw8r7x20s42w0p27p0km"],
@@ -86,7 +85,7 @@ describe("CrossChainTxSrv", () => {
 
       expect((crossChainTxSrv as any).processBtcToImua).toHaveBeenCalledWith(mockTx);
       expect((crossChainTxSrv as any).updateTransactionStatus).toHaveBeenCalledWith(
-        mockTx.txTag,
+        mockTx.txId,
         Status.Processing,
         "deposit",
         "btc",
@@ -101,7 +100,7 @@ describe("CrossChainTxSrv", () => {
       await (crossChainTxSrv as any).processDepositTransaction(mockTx);
 
       expect((crossChainTxSrv as any).updateTransactionStatus).toHaveBeenCalledWith(
-        mockTx.txTag,
+        mockTx.txId,
         Status.Failed,
         "deposit",
         "btc",
@@ -151,7 +150,7 @@ describe("CrossChainTxSrv", () => {
 
       expect(mockSignatureImuaSrv.prototype.signTransaction).toHaveBeenCalled();
       expect(mockSignatureImuaSrv.prototype.sendTransaction).toHaveBeenCalled();
-      expect((crossChainTxSrv as any).updateTransactionStatus).toHaveBeenCalledWith(mockTx.txTag, Status.Processing);
+      expect((crossChainTxSrv as any).updateTransactionStatus).toHaveBeenCalledWith(mockTx.txId, Status.Processing);
       expect((crossChainTxSrv as any).storeImuaTransaction).toHaveBeenCalled();
     });
 
@@ -164,11 +163,11 @@ describe("CrossChainTxSrv", () => {
     });
   });
 
-  describe("getTransactionStatus", () => {
+  describe("getTxStatusByTxId", () => {
     it("should return the status of a transaction", async () => {
       mockDBHelper.queryMysql.mockResolvedValue([{ status: Status.Processing }]);
 
-      const status = await crossChainTxSrv.getTransactionStatus(
+      const status = await crossChainTxSrv.getTxStatusByTxId(
         "b2c4366e29da536bd1ca5ac1790ba1d3a5e706a2b5e2674dee2678a669432ffc-3",
         "deposit",
         "btc",
@@ -184,7 +183,7 @@ describe("CrossChainTxSrv", () => {
       mockDBHelper.queryMysql.mockResolvedValue([]);
 
       await expect(
-        crossChainTxSrv.getTransactionStatus(
+        crossChainTxSrv.getTxStatusByTxId(
           "b2c4366e29da536bd1ca5ac1790ba1d3a5e706a2b5e2674dee2678a669432ffc-3",
           "deposit",
           "btc",
@@ -282,7 +281,7 @@ describe("CrossChainTxSrv", () => {
     it("should return transactions with the specified status", async () => {
       const mockRows = [createMockTx({ status: Status.Pending }), createMockTx({ status: Status.Pending })];
       mockDBHelper.queryMysql.mockResolvedValue(mockRows);
-      const result = await crossChainTxSrv.getTransactionsByStatus(Status.Pending, "deposit", "btc");
+      const result = await crossChainTxSrv.getTxByStatus(Status.Pending, "deposit", "btc");
       expect(result.length).toBe(2);
       expect(result[0].status).toBe(Status.Pending);
       expect(result[1].status).toBe(Status.Pending);
@@ -292,7 +291,7 @@ describe("CrossChainTxSrv", () => {
     });
     it("should handle database errors", async () => {
       mockDBHelper.queryMysql.mockRejectedValue(new Error("DB Error"));
-      await expect(crossChainTxSrv.getTransactionsByStatus(Status.Pending, "deposit", "btc")).rejects.toThrow(
+      await expect(crossChainTxSrv.getTxByStatus(Status.Pending, "deposit", "btc")).rejects.toThrow(
         "DB Error",
       );
     });

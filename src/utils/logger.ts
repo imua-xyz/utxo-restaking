@@ -5,58 +5,102 @@ import path from "path";
 import fs from "fs";
 import "winston-daily-rotate-file"; // Import plugin for rotating log files
 
+/**
+ * Options for creating a logger instance
+ * @interface LoggerOptions
+ */
 interface LoggerOptions {
-  serviceName: string; // Name of the service for logging
-  logDir?: string; // Directory to store log files (optional)
-  level?: string; // Logging level (optional, defaults to "info")
+  /** Name of the service using the logger */
+  serviceName: string;
+  /** Directory to store log files (defaults to "logs" or env.LOG_DIR) */
+  logDir?: string;
+  /** Minimum log level (defaults to "info") */
+  level?: string;
 }
 
-function createLogger({ serviceName, logDir = process.env.LOG_DIR || "logs", level = "info" }: LoggerOptions) {
-  // Ensure the log directory exists, create it if necessary
+/**
+ * Helper function to safely stringify objects containing BigInt values
+ * @param {any} obj - Object that may contain BigInt values
+ * @returns {string} JSON string with BigInt values converted to strings
+ */
+function safeStringify(obj: any): string {
+  return JSON.stringify(obj, (key, value) => (typeof value === "bigint" ? value.toString() : value));
+}
+/**
+ * Creates a configured Winston logger with compact YYYYMMDD timestamp format
+ *
+ * @param {LoggerOptions} options - Configuration options for the logger
+ * @param {string} options.serviceName - Name of the service using the logger
+ * @param {string} [options.logDir] - Directory to store log files
+ * @param {string} [options.level] - Minimum log level
+ * @returns {winston.Logger} Configured Winston logger instance
+ */
+function createLogger({
+  serviceName,
+  logDir = process.env.LOG_DIR || "logs",
+  level = "info",
+}: LoggerOptions): winston.Logger {
+  // Ensure log directory exists
   if (!fs.existsSync(logDir)) {
     fs.mkdirSync(logDir, { recursive: true });
   }
 
-  // Create a new Winston logger
+  /**
+   * Custom format that uses compact YYYYMMDD timestamp format
+   * and minimizes output size by using short field names
+   */
+  const compactFormat = winston.format.combine(
+    winston.format.timestamp({ format: "YYYYMMDD HH:mm:ss" }),
+    winston.format.errors({ stack: true }),
+    winston.format.printf((info) => {
+      // Extract fields from an info object, excluding service
+      const { timestamp, level, message, service, ...rest } = info;
+      const logObject = {
+        t: timestamp,
+        l: level,
+        m: message,
+        ...(Object.keys(rest).length ? rest : {}),
+      };
+      // Use safe stringify to handle BigInt values
+      return safeStringify(logObject);
+    }),
+  );
+  // Create and configure the logger
   const logger = winston.createLogger({
-    level: level, // Set the logging level
-    levels: winston.config.npm.levels, // Use Winston's default logging levels
-    format: winston.format.combine(
-      winston.format.timestamp({ format: "YYYY-MM-DD HH:mm:ss" }), // Add timestamp
-      winston.format.errors({ stack: true }), // Include stack traces for errors
-      winston.format.json(), // Output logs in JSON format
-    ),
-    defaultMeta: { service: serviceName }, // Add a default metadata field for the service name
+    level: level,
+    levels: winston.config.npm.levels,
+    defaultMeta: { service: serviceName }, // internal use only, not output
     transports: [
-      // Single log file for all logs, with daily rotation
+      // File transport with daily rotation
       new winston.transports.DailyRotateFile({
-        dirname: logDir, // Directory for log files
-        filename: `${serviceName}-%DATE%.log`, // File name with date pattern
-        datePattern: "YYYY-MM-DD", // Rotate logs daily
-        maxSize: "20m", // Maximum size for a single log file (20 MB)
-        maxFiles: "14d", // Retain logs for 14 days
+        dirname: logDir,
+        filename: `${serviceName}-%DATE%.log`,
+        datePattern: "YYYYMMDD",
+        maxSize: "20m",
+        maxFiles: "14d",
+        format: compactFormat,
       }),
 
-      // Console transport for all environments (JSON format)
+      // Console transport for development
       new winston.transports.Console({
-        format: winston.format.combine(
-          winston.format.timestamp({ format: "YYYY-MM-DD HH:mm:ss" }), // Add timestamp
-          winston.format.errors({ stack: true }), // Include stack traces for errors
-          winston.format.json(), // Output logs in JSON format
-        ),
+        format: compactFormat,
       }),
     ],
   });
 
-  // Handle uncaught exceptions and log them to the same log file
+  // Handle uncaught exceptions
   logger.exceptions.handle(
-    new winston.transports.File({ filename: path.join(logDir, `${serviceName}-exceptions.log`) }),
+    new winston.transports.File({
+      filename: path.join(logDir, `${serviceName}-exceptions.log`),
+      format: compactFormat,
+    }),
   );
   // Handle unhandled promise rejections
   process.on("unhandledRejection", (reason) => {
     logger.error("Unhandled Rejection at Promise", reason);
   });
-  return logger; // Return the configured logger instance
+
+  return logger;
 }
 
 export { createLogger };
