@@ -23,7 +23,6 @@ DROP TABLE IF EXISTS `t_deposit_btc_txs`;
 CREATE TABLE `t_deposit_btc_txs` (
     `id` INT AUTO_INCREMENT PRIMARY KEY,
     `nonce` BIGINT UNSIGNED NOT NULL,
-    `tx_tag` VARCHAR(255) NOT NULL,
     `tx_id` VARCHAR(255) NOT NULL,
     `vout` INT NOT NULL,
     `from_chain` VARCHAR(50) NOT NULL,
@@ -49,7 +48,6 @@ CREATE TABLE `t_deposit_imua_txs` (
     `id` INT NOT NULL AUTO_INCREMENT,
     `nonce` BIGINT UNSIGNED NOT NULL,
     `tx_id` VARCHAR(255) NOT NULL,
-    `tx_tag` VARCHAR(255) NOT NULL,
     `tx_data` TEXT NOT NULL,
     `block_number` INT NOT NULL,
     `status` ENUM('pending','success','failed') NOT NULL,
@@ -57,8 +55,7 @@ CREATE TABLE `t_deposit_imua_txs` (
     `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (`id`),
     UNIQUE KEY `idx_nonce` (`nonce`),
-    UNIQUE KEY `idx_tx_id` (`tx_id`),
-    UNIQUE KEY `idx_tx_tag` (`tx_tag`)
+    UNIQUE KEY `idx_tx_id` (`tx_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Table: t_withdraw_imua_txs
@@ -67,7 +64,6 @@ DROP TABLE IF EXISTS `t_withdraw_imua_txs`;
 CREATE TABLE `t_withdraw_imua_txs` (
     `id` INT AUTO_INCREMENT PRIMARY KEY,
     `nonce` BIGINT UNSIGNED NOT NULL,
-    `tx_tag` VARCHAR(255) NOT NULL,
     `tx_id` VARCHAR(255) NOT NULL,
     `from_chain` VARCHAR(50) NOT NULL,
     `to_chain` VARCHAR(50) NOT NULL,
@@ -81,7 +77,6 @@ CREATE TABLE `t_withdraw_imua_txs` (
     `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     UNIQUE KEY `idx_nonce` (`nonce`),
-    UNIQUE KEY `idx_tx_tag` (`tx_tag`),
     UNIQUE KEY `idx_tx_id` (`tx_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 

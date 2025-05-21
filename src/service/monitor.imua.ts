@@ -318,11 +318,7 @@ class MonitorImuaSrv {
       this.DEPOSIT_COMPLETED_EVENT,
     );
     if (!eventData) return; // Ignore unknown event types
-    this.logger.info(
-      `${this.DEPOSIT_COMPLETED_EVENT} event detected:`,
-
-      eventData,
-    );
+    this.logger.info(`${this.DEPOSIT_COMPLETED_EVENT} event detected:`, eventData);
 
     try {
       await this.updateDepositBtcTxStatus(eventData.clientTxId!, Status.Success);
