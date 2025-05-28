@@ -402,7 +402,7 @@ class MonitorBtcSrv {
   private async getWithdrawTransactions(): Promise<string[]> {
     try {
       const results = await DBHelper.queryMysql(
-        "SELECT tx_id FROM" + " t_withdraw_xrp_txs WHERE status != 'success'",
+        "SELECT tx_id FROM" + " t_withdraw_btc_txs WHERE status != 'success'",
         [],
       );
       return results.map((row: any) => row.tx_id);
@@ -488,7 +488,7 @@ class MonitorBtcSrv {
       await DBHelper.queryMysql(
         "INSERT INTO t_deposit_btc_txs (nonce, tx_id, vout, from_chain," +
           " to_chain, from_address, to_address,vault_address, amount, fee," +
-          " tx_time, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          " tx_time, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         [
           tx.nonce,
           tx.txId,
@@ -731,5 +731,5 @@ class MonitorBtcSrv {
   }
 }
 
-const monitor = new MonitorXrpSrv(180, 15000, 10000);
+const monitor = new MonitorBtcSrv(180, 15000, 10000);
 monitor.start();

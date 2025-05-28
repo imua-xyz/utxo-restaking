@@ -37,7 +37,6 @@ CREATE TABLE `t_deposit_btc_txs` (
     `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     UNIQUE KEY `idx_nonce` (`nonce`),
-    UNIQUE KEY `idx_tx_tag` (`tx_tag`),
     UNIQUE KEY `idx_tx_id_vout` (`tx_id`, `vout`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
