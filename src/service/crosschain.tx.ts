@@ -319,7 +319,7 @@ export class CrossChainTxSrv {
    * preventing any nonce mismatch issues.
    *
    * The process:
-   * 1. Retrieves all pending withdraw transactions from the database
+   * 1. Retrieves all pending withdrawal transactions from database
    * 2. Gets the current expected nonce from the contract
    * 3. Find the transaction with matching nonce
    * 4. Processes that specific transaction
@@ -682,13 +682,13 @@ export class CrossChainTxSrv {
 
     try {
       // First process the PegOut request
-      await this.processNextPegOutRequest(tx.toChain, Number(tx.txId));
+      await this.processNextPegOutRequest(tx.toChain, Number(tx.nonce));
 
       // If processNextPegOutRequest succeeds, proceed with BTC transaction
       await this.sendBtcTransaction(tx);
     } catch (error) {
       this.logger.error("Error in processImuaToBtc:", {
-        txId: tx.txId,
+        txRequstNonce: tx.nonce,
         error: error instanceof Error ? error.message : "Unknown error",
       });
       // Re-throw the error to be handled by the caller
@@ -923,7 +923,7 @@ export class CrossChainTxSrv {
    */
   private async storeBtcTransaction(nonce: string, btcTxId: string, type: "principal" | "reward"): Promise<void> {
     try {
-      const sql = `INSERT INTO t_${type}_btc_txs (nonce, tx_id, type, status) VALUES (?, ?, ?, ?)`;
+      const sql = `INSERT INTO t_withdraw_btc_txs (nonce, tx_id, type, status) VALUES (?, ?, ?, ?)`;
       const params = [nonce, btcTxId, type, Status.Processing];
 
       const results = await DBHelper.queryMysql(sql, params);
