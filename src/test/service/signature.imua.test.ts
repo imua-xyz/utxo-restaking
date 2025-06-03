@@ -41,7 +41,7 @@ describe("SignatureImuaSrv", () => {
         operator: "",
         amount: ethers.parseEther("0.000049"),
         nonce: 1,
-        clientTxId: "8ce437d62108cfdd241a78761ef55630873ce075ec4ef3afe710a010bcc4e1b2-1",
+        clientTxId: "0x8ce437d62108cfdd241a78761ef55630873ce075ec4ef3afe710a010bcc4e1b2",
       };
 
       const signature = await signatureImuaSrv.signMessageABI(msg);
@@ -76,7 +76,7 @@ describe("SignatureImuaSrv", () => {
         operator: "",
         amount: ethers.parseEther("0.000039900000000000"),
         nonce: 1,
-        clientTxId: "7df677bced0faa1a2a7278bef0e044c261717657655f437b681cc066848f4937-1",
+        clientTxId: "0x7df677bced0faa1a2a7278bef0e044c261717657655f437b681cc066848f4937",
       };
 
       const signature = await signatureImuaSrv.signMessageABI(msg);
@@ -118,7 +118,9 @@ describe("SignatureImuaSrv", () => {
         maxPriorityFeePerGas: ethers.parseUnits("1", "gwei"),
       };
 
-      await expect(signatureImuaSrv.signTransaction(txObject)).rejects.toThrow(/Error signing transaction remotely/);
+      await expect(signatureImuaSrv.signTransaction(txObject)).rejects.toThrow(
+        "Unknown error occurred during CubeSigner signing",
+      );
     });
   });
 });

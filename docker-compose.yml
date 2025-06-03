@@ -50,7 +50,7 @@ services:
       - SERVICE_NAME=bridge
       - DB_HOST=mysql_db
       - DB_PORT=3306
-    command: ["ts-node", "src/service/monitor.bridge.ts"]
+    command: ["ts-node", "src/service/crosschain.tx.ts"]
     healthcheck:
       <<: *healthcheck-template
       test:

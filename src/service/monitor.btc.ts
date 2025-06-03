@@ -1,5 +1,6 @@
 import { btcConfig, imuaChainConfig } from "../config/config";
 import { createLogger } from "../utils/logger";
+import { setGlobalLogger } from "../utils/proxyLogger";
 import { getNewerConfirmedTxs, getBlockHeight, getTransactionStatus } from "../network/network";
 import { DBHelper } from "../utils/dbhelper";
 import { ClientChain, ClientChainId, CrossChainTx } from "../types/crossChainTxTypes";
@@ -24,37 +25,6 @@ class MonitorBtcSrv {
   private utxoGateway: ethers.Contract;
   private startFromNonce: bigint | null = null;
   private startFromTxId: string | null = null;
-
-  /**
-   * Validates the Bitcoin configuration
-   * @private
-   * @throws {Error} If any required configuration is missing or invalid
-   */
-  private validateConfig(): void {
-    if (!btcConfig.BITCOIN_RPC) {
-      throw new Error("Bitcoin RPC URL is not configured");
-    }
-    if (!btcConfig.VAULT_ADDRESS) {
-      throw new Error("Bitcoin vault address is not configured");
-    }
-    if (btcConfig.MIN_CONFIRMATIONS < 1) {
-      throw new Error("Minimum confirmations must be at least 1");
-    }
-    // TODO: validate vault address correct format
-
-    // Validate RPC URL format
-    try {
-      new URL(btcConfig.BITCOIN_RPC);
-    } catch (error) {
-      throw new Error("Invalid Bitcoin RPC URL format");
-    }
-
-    this.logger.info("Bitcoin configuration validated successfully", {
-      rpcUrl: btcConfig.BITCOIN_RPC,
-      vaultAddress: btcConfig.VAULT_ADDRESS,
-      minConfirmations: btcConfig.MIN_CONFIRMATIONS,
-    });
-  }
 
   /**
    * Constructor for MonitorBtcSrv
@@ -87,29 +57,57 @@ class MonitorBtcSrv {
   }
 
   /**
-   * Sets up signal handlers to gracefully shut down the application
-   * when receiving termination signals like SIGINT and SIGTERM.
+   * Validates the Bitcoin configuration
+   * @private
+   * @throws {Error} If any required configuration is missing or invalid
+   */
+  private validateConfig(): void {
+    if (!btcConfig.BITCOIN_RPC) {
+      throw new Error("Bitcoin RPC URL is not configured");
+    }
+    if (!btcConfig.VAULT_ADDRESS) {
+      throw new Error("Bitcoin vault address is not configured");
+    }
+    if (btcConfig.MIN_CONFIRMATIONS < 1) {
+      throw new Error("Minimum confirmations must be at least 1");
+    }
+    // TODO: validate vault address correct format
+
+    // Validate RPC URL format
+    try {
+      new URL(btcConfig.BITCOIN_RPC);
+    } catch (error) {
+      throw new Error("Invalid Bitcoin RPC URL format");
+    }
+
+    // Validate IMUA RPC URL format
+    try {
+      new URL(imuaChainConfig.IMUA_RPC);
+    } catch (error) {
+      throw new Error("Invalid IMUA RPC URL format");
+    }
+    this.logger.info("Bitcoin configuration validated successfully", {
+      rpcUrl: btcConfig.BITCOIN_RPC,
+      IMUA_RPC: imuaChainConfig.IMUA_RPC,
+      vaultAddress: btcConfig.VAULT_ADDRESS,
+      minConfirmations: btcConfig.MIN_CONFIRMATIONS,
+    });
+  }
+
+  /**
+   * Sets up signal handlers for graceful shutdown
    * @private
    * @returns {void}
    */
   private setupSignalHandlers(): void {
-    process.on("SIGINT", () => {
-      this.logger.info("Received SIGINT. Gracefully shutting down.");
-      this.stop();
+    const signals = ["SIGINT", "SIGTERM", "SIGQUIT"];
+    signals.forEach((signal) => {
+      process.on(signal, () => {
+        this.logger.info(`Received ${signal}. Gracefully shutting down.`);
+        this.stop();
+      });
     });
 
-    process.on("SIGTERM", () => {
-      this.logger.info("Received SIGTERM. Gracefully shutting down.");
-      this.stop();
-    });
-
-    // Add SIGQUIT handler as well
-    process.on("SIGQUIT", () => {
-      this.logger.info("Received SIGQUIT. Gracefully shutting down.");
-      this.stop();
-    });
-
-    // Handle uncaught exceptions
     process.on("uncaughtException", (error) => {
       this.logger.error("Uncaught Exception:", error);
       this.stop();
@@ -123,6 +121,26 @@ class MonitorBtcSrv {
   }
 
   /**
+   * Handles promise settlement results and logs only errors
+   * @param result - The settlement result from Promise.allSettled
+   * @param errorMessage - Custom error message prefix to use in logs
+   * @param metadata - Optional additional metadata to include in error logs
+   */
+  private handlePromiseSettlement(
+    result: PromiseSettledResult<any>,
+    errorMessage: string,
+    metadata: Record<string, any> = {},
+  ): void {
+    if (result.status === "rejected") {
+      const error = result.reason;
+      this.logger.error(errorMessage, {
+        ...metadata,
+        error: error instanceof Error ? error.message : String(error),
+        stack: error instanceof Error ? error.stack : undefined,
+      });
+    }
+  }
+  /**
    * Stops the MonitorBtcSrv.
    * @public
    */
@@ -132,12 +150,13 @@ class MonitorBtcSrv {
       clearTimeout(this.timer);
       this.timer = null;
     }
-    this.logger.info("MonitorBtcSrv stopped");
+    // Disconnect client if connected
+    const disconnectPromise = Promise.resolve();
 
-    // Add a small delay before exiting to ensure logs are written
-    setTimeout(() => {
-      process.exit(0); // Force exit with success code
-    }, 1000);
+    disconnectPromise.then(() => {
+      this.logger.info("BTC Monitor stopped");
+      setTimeout(() => process.exit(0), 1000);
+    });
   }
 
   /**
@@ -146,230 +165,100 @@ class MonitorBtcSrv {
    * @param okInterval - Optional: new OK interval (in milliseconds)
    * @public
    */
-  public async start(errInterval?: number, okInterval?: number): Promise<void> {
+  public start(errInterval?: number, okInterval?: number): void {
+    this.logger.info("Starting btcMonitoring service...");
     if (errInterval) this.errInterval = errInterval;
     if (okInterval) this.okInterval = okInterval;
-    this.runMonitoring()
-      .then(() => {
-        this.logger.info("Monitoring started successfully.");
-      })
-      .catch((error) => {
-        this.logger.error("Error starting monitoring:", { error });
+    this.runMonitoring().catch((error) => {
+      this.logger.error("❌ Error in runMonitoring loop:", {
+        error: error instanceof Error ? error.message : String(error),
+        stack: error instanceof Error ? error.stack : undefined,
       });
+    });
+    this.logger.info("✅ MonitorBtcSrv initialized and monitoring loop started");
   }
 
   /**
-   * Initialize the class by loading processed transactions
+   * Main monitoring loop
+   * This method sets up a timeout timer, performs the monitoring operation,
+   * and schedules the next monitoring run. It also handles stopping the monitoring process
+   * if the isMonitoringActive flag is set to false.
    * @private
+   * @returns {Promise<void>}
    */
-  private async init(): Promise<void> {
+  private async runMonitoring(): Promise<void> {
     try {
-      // Get contract state
-      const contractNonce = await this.utxoGateway.inboundNonce(ClientChainId[ClientChain.BTC]);
-      let contractTxId: string | null = null;
-      if (contractNonce > 0) {
-        const txIdBytes = await this.utxoGateway.nonceToClientTxId(ClientChainId[ClientChain.BTC], contractNonce);
-        if (txIdBytes.length === 0) {
-          throw new Error(`No client tx id found for nonce ${contractNonce}`);
-        }
-        contractTxId = ethers.hexlify(txIdBytes).slice(2); // Remove '0x' prefix
+      if (!this.timer) {
+        this.logger.info("🔄 MonitorBtcSrv runMonitoring loop active - watching for transactions");
+      }
+      // Clear existing timer (if any)
+      if (this.timer != null) {
+        clearTimeout(this.timer);
       }
 
-      // Get local DB state
-      const localMaxNonce = await this.getMaxNonce();
+      // Set up a timeout timer to prevent the process from hanging indefinitely
+      this.timer = setTimeout(() => {
+        this.logger.error("Process timeout, stopping monitoring...");
+        this.isMonitoringActive = false; // Set flag to stop monitoring
+      }, this.timeoutSecond * 1000);
 
-      if (localMaxNonce === null) {
-        // Local DB empty, use contract state
-        this.startFromNonce = contractNonce;
-        this.startFromTxId = contractTxId;
-        this.logger.info(`Starting from contract state: nonce ${contractNonce}`);
+      // Check if monitoring is active
+      if (!this.isMonitoringActive) {
+        this.logger.info("Monitoring has been stopped.");
         return;
       }
 
-      // Always start from the higher nonce
-      if (localMaxNonce > contractNonce) {
-        this.startFromNonce = localMaxNonce;
-        this.startFromTxId = await this.getClientTxIdByNonce(ClientChain.BTC, localMaxNonce);
-        this.logger.info(`Starting from local state: nonce ${localMaxNonce}`);
-      } else {
-        this.startFromNonce = contractNonce;
-        this.startFromTxId = contractTxId;
-        this.logger.info(`Starting from contract state: nonce ${contractNonce}`);
+      // Initialize state before each monitoring round
+      await this.init();
+
+      // Perform monitoring operation
+      await this.monitorTransactions(btcConfig.VAULT_ADDRESS);
+
+      // After the operation is complete, clear the timeout timer
+      if (this.timer != null) {
+        clearTimeout(this.timer);
+        this.timer = null;
       }
-    } catch (error) {
-      this.logger.error("Error initializing monitor:", { error });
-      throw error;
+
+      // Schedule the next monitoring run
+      setTimeout(() => this.runMonitoring(), this.okInterval);
+    } catch (ex) {
+      this.logger.error("Error in runMonitoring:", { error: ex });
+      // Retry after error interval
+      setTimeout(() => this.runMonitoring(), this.errInterval);
     }
   }
 
   /**
-   * Load processed transaction tags from the database
-   * This method retrieves all previously processed transaction tags from the database
-   * and adds them to the in-memory set of processed transactions.
+   * Monitors and processes both deposit and withdraw transactions concurrently for a given address.
+   *
+   * This method performs two main tasks in parallel:
+   * 1. Processes deposit transactions for the specified address.
+   * 2. Processes all pending withdraw transactions.
+   *
+   * Both processes are executed independently, and the failure of one does not affect the other.
+   *
    * @private
+   * @async
+   * @param {string} address - The Bitcoin address to monitor for deposits.
    * @returns {Promise<void>}
    */
-  private async loadProcessedTxs(): Promise<void> {
+  private async monitorTransactions(address: string): Promise<void> {
     try {
-      const rows = await DBHelper.queryMysql("SELECT tx_tag FROM t_deposit_btc_txs");
-      rows.forEach((row: { tx_tag: string }) => {
-        this.processedTxs.add(row.tx_tag);
+      const [depositResult, withdrawResult] = await Promise.allSettled([
+        this.processDepositTransactions(),
+        this.processWithdrawTransactions(),
+      ]);
+      // Handle deposit and withdraw results using the helper function
+      this.handlePromiseSettlement(depositResult, `Error processing deposit transactions for address ${address}:`, {
+        address,
       });
-      this.logger.info(`Loaded ${rows.length} txTags from database.`);
+
+      this.handlePromiseSettlement(withdrawResult, "Error processing withdraw transactions:", { address });
     } catch (error) {
-      this.logger.error("Error loading txTags from database:", { error });
-    }
-  }
-
-  /**
-   * Save cross-chain transaction to the database
-   * This method inserts a new cross-chain transaction record into the database.
-   * @private
-   * @param {CrossChainTx} tx - The cross-chain transaction object to be saved
-   * @returns {Promise<void>}
-   */
-  private async saveCrossChainTx(tx: CrossChainTx): Promise<void> {
-    try {
-      await DBHelper.queryMysql(
-        "INSERT INTO t_deposit_btc_txs (nonce, tx_tag, tx_id, vout, from_chain," +
-          " to_chain, from_address, to_address,vault_address, amount, fee," +
-          " tx_time, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        [
-          tx.nonce,
-          tx.txTag,
-          tx.txId,
-          tx.vout,
-          tx.fromChain,
-          tx.toChain,
-          tx.fromAddress,
-          tx.toAddress,
-          btcConfig.VAULT_ADDRESS,
-          tx.amount,
-          tx.fee,
-          tx.txTime,
-          tx.status,
-        ],
-      );
-    } catch (error) {
-      this.logger.error(`Error saving cross-chain transaction ${tx.txTag} to database:`, { error });
-    }
-  }
-
-  /**
-   * Retrieves the transaction IDs of all withdraw transactions that are not in 'success' status.
-   * This method queries the database for all Bitcoin withdrawal transactions
-   * that have a status other than 'success'. It's useful for identifying
-   * transactions that may need further processing or attention.
-   * @private
-   * @async
-   * @returns {Promise<string[]>} A promise that resolves to an array of transaction IDs.
-   * @throws {Error} If there's an error querying the database.
-   */
-  private async getWithdrawTransactions(): Promise<string[]> {
-    try {
-      const results = await DBHelper.queryMysql("SELECT tx_id FROM t_withdraw_btc_txs WHERE status != 'success'", []);
-      return results.map((row: any) => row.tx_id);
-    } catch (error) {
-      this.logger.error("Error getting non-success transactions:", { error });
-      return [];
-    }
-  }
-
-  private async getMaxNonce(): Promise<bigint | null> {
-    try {
-      const results = await DBHelper.queryMysql("SELECT MAX(nonce) as max_nonce FROM t_deposit_btc_txs");
-      return results[0]?.max_nonce ? BigInt(results[0].max_nonce) : null;
-    } catch (error) {
-      this.logger.error("Error getting max stake nonce:", { error });
-      return null;
-    }
-  }
-
-  private async getClientTxIdByNonce(clientChain: ClientChain, nonce: bigint): Promise<string | null> {
-    try {
-      const results = await DBHelper.queryMysql(
-        "SELECT tx_id FROM t_deposit_btc_txs WHERE from_chain = ? AND nonce = ?",
-        [clientChain, nonce],
-      );
-      return results[0]?.tx_id || null;
-    } catch (error) {
-      this.logger.error("Error getting client tx id by nonce:", { error });
-      return null;
-    }
-  }
-
-  /**
-   * Updates the status and transaction time of a withdrawal transaction.
-   * This method updates the status and transaction time in the database
-   * for a given Bitcoin withdrawal transaction ID.
-   * @private
-   * @async
-   * @param {string} txId - The transaction ID to update.
-   * @param {string} status - The new status of the transaction.
-   * @param {number} txTime - The transaction time as a Unix timestamp.
-   * @returns {Promise<boolean>} A promise that resolves to true if the update was successful, false otherwise.
-   * @throws {Error} If there's an error updating the database.
-   */
-  private async updateWithdrawTransaction(txId: string, status: string, txTime: number): Promise<boolean> {
-    try {
-      const result = await DBHelper.queryMysql(
-        "UPDATE t_withdraw_btc_txs SET status = ?, tx_time = ? WHERE tx_id = ?",
-        [status, txTime, txId],
-      );
-
-      if (result.affectedRows > 0) {
-        this.logger.info(`Successfully updated transaction ${txId} with status ${status} and time ${txTime}`);
-        return true;
-      } else {
-        this.logger.warn(`No transaction found with ID ${txId}`);
-        return false;
-      }
-    } catch (error) {
-      this.logger.error(`Error updating transaction ${txId}:`, { error });
-      throw error;
-    }
-  }
-
-  /**
-   * Performs a batch update of withdraw transactions in the database.
-   *
-   * This method constructs a single SQL query to update multiple transactions
-   * in one database operation, which is generally more efficient than
-   * individual updates.
-   *
-   * @param {Array<{txId: string, status: string, txTime: number}>} updates - An array of objects containing the transaction updates.
-   * @param {string} updates[].txId - The unique identifier of the transaction.
-   * @param {string} updates[].status - The new status of the transaction.
-   * @param {Date} updates[].txTime - The new timestamp of the transaction.
-   * @returns {Promise<number>} A promise that resolves to the number of rows affected by the update.
-   * @throws {Error} If there's an error during the database operation.
-   */
-  private async batchUpdateWithdrawTransactions(
-    updates: Array<{ txId: string; status: string; txTime: Date }>,
-  ): Promise<number> {
-    if (updates.length === 0) return 0;
-
-    const sql = `
-    UPDATE t_withdraw_btc_txs
-    SET status = CASE tx_id ${updates.map(() => "WHEN ? THEN ?").join(" ")} ELSE status END,
-        tx_time = CASE tx_id ${updates.map(() => "WHEN ? THEN ?").join(" ")} ELSE tx_time END
-    WHERE tx_id IN (${updates.map(() => "?").join(",")})
-  `;
-
-    const params = [
-      ...updates.flatMap((u) => [u.txId, u.status]),
-      ...updates.flatMap((u) => [u.txId, u.txTime]),
-      ...updates.map((u) => u.txId),
-    ];
-
-    try {
-      const result = await DBHelper.queryMysql(sql, params);
-      const affectedRows = result.affectedRows || 0;
-      this.logger.info(`Successfully updated ${affectedRows} transactions`);
-      return affectedRows;
-    } catch (error) {
-      this.logger.error(`Error batch updating transactions:`, { error });
-      throw error;
+      // This catch block will only execute if there's an error in the Promise.allSettled itself,
+      // which is highly unlikely but included for completeness
+      this.logger.error(`Unexpected error in monitorTransactions for address ${address}:`, { error });
     }
   }
 
@@ -444,7 +333,6 @@ class MonitorBtcSrv {
 
         const crossChainTx: CrossChainTx = {
           nonce: nextNonce,
-          txTag: txTag,
           txId: "0x" + tx.txid,
           vout: vout,
           fromChain: ClientChain.BTC,
@@ -463,8 +351,10 @@ class MonitorBtcSrv {
 
         nextNonce++;
       }
-    } catch (error) {
-      this.logger.error(`Error processing transactions for address ${btcConfig.VAULT_ADDRESS}:`, { error });
+    } catch (error: any) {
+      this.logger.error(`Error processing transactions for address ${btcConfig.VAULT_ADDRESS}:`, {
+        error: error instanceof Error ? { message: error.message, stack: error.stack } : { message: String(error) },
+      });
     }
   }
 
@@ -493,7 +383,32 @@ class MonitorBtcSrv {
         await this.processTransactionsBatch(batch);
       }
     } catch (error) {
-      this.logger.error("Error in processWithdrawTransactions:", { error });
+      this.logger.error("Error in processWithdrawTransactions:", {
+        error: error instanceof Error ? { message: error.message, stack: error.stack } : { message: String(error) },
+      });
+    }
+  }
+
+  /**
+   * Retrieves the transaction IDs of all withdraw transactions that are not in 'success' status.
+   * This method queries the database for all Bitcoin withdrawal transactions
+   * that have a status other than 'success'. It's useful for identifying
+   * transactions that may need further processing or attention.
+   * @private
+   * @async
+   * @returns {Promise<string[]>} A promise that resolves to an array of transaction IDs.
+   * @throws {Error} If there's an error querying the database.
+   */
+  private async getWithdrawTransactions(): Promise<string[]> {
+    try {
+      const results = await DBHelper.queryMysql(
+        "SELECT tx_id FROM" + " t_withdraw_btc_txs WHERE status != 'success'",
+        [],
+      );
+      return results.map((row: any) => row.tx_id);
+    } catch (error) {
+      this.logger.error("Error getting non-success transactions:", { error });
+      return [];
     }
   }
 
@@ -543,95 +458,212 @@ class MonitorBtcSrv {
   }
 
   /**
-   * Monitors and processes both deposit and withdraw transactions concurrently for a given address.
-   *
-   * This method performs two main tasks in parallel:
-   * 1. Processes deposit transactions for the specified address.
-   * 2. Processes all pending withdraw transactions.
-   *
-   * Both processes are executed independently, and the failure of one does not affect the other.
-   *
+   * Load processed transaction tags from the database
+   * This method retrieves all previously processed transaction tags from the database
+   * and adds them to the in-memory set of processed transactions.
    * @private
-   * @async
-   * @param {string} address - The Bitcoin address to monitor for deposits.
    * @returns {Promise<void>}
    */
-  private async monitorTransactions(address: string): Promise<void> {
-    const baseUrl = btcConfig.BITCOIN_RPC;
-
+  private async loadProcessedTxs(): Promise<void> {
     try {
-      const [depositResult, withdrawResult] = await Promise.allSettled([
-        this.processDepositTransactions(),
-        this.processWithdrawTransactions(),
-      ]);
-
-      // Handle deposit result
-      if (depositResult.status === "fulfilled") {
-        this.logger.info(`Successfully processed deposit transactions for address ${address}`);
-      } else {
-        this.logger.error(`Error processing deposit transactions for address ${address}:`, {
-          error: depositResult.reason,
-        });
-      }
-
-      // Handle withdraw result
-      if (withdrawResult.status === "fulfilled") {
-        this.logger.info("Successfully processed withdraw transactions");
-      } else {
-        this.logger.error("Error processing withdraw transactions:", { error: withdrawResult.reason });
-      }
+      const rows = await DBHelper.queryMysql("SELECT tx_tag FROM t_deposit_btc_txs");
+      rows.forEach((row: { tx_tag: string }) => {
+        this.processedTxs.add(row.tx_tag);
+      });
+      this.logger.info(`Loaded ${rows.length} txTags from database.`);
     } catch (error) {
-      // This catch block will only execute if there's an error in the Promise.allSettled itself,
-      // which is highly unlikely but included for completeness
-      this.logger.error(`Unexpected error in monitorTransactions for address ${address}:`, { error });
+      this.logger.error("Error loading txTags from database:", { error });
     }
   }
 
   /**
-   * Main monitoring loop
-   * This method sets up a timeout timer, performs the monitoring operation,
-   * and schedules the next monitoring run. It also handles stopping the monitoring process
-   * if the isMonitoringActive flag is set to false.
+   * Save cross-chain transaction to the database
+   * This method inserts a new cross-chain transaction record into the database.
    * @private
+   * @param {CrossChainTx} tx - The cross-chain transaction object to be saved
    * @returns {Promise<void>}
    */
-  private async runMonitoring(): Promise<void> {
+  private async saveCrossChainTx(tx: CrossChainTx): Promise<void> {
     try {
-      // Clear existing timer (if any)
-      if (this.timer != null) {
-        clearTimeout(this.timer);
+      await DBHelper.queryMysql(
+        "INSERT INTO t_deposit_btc_txs (nonce, tx_id, vout, from_chain," +
+          " to_chain, from_address, to_address,vault_address, amount, fee," +
+          " tx_time, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        [
+          tx.nonce,
+          tx.txId,
+          tx.vout,
+          tx.fromChain,
+          tx.toChain,
+          tx.fromAddress,
+          tx.toAddress,
+          btcConfig.VAULT_ADDRESS,
+          tx.amount,
+          tx.fee,
+          tx.txTime,
+          tx.status,
+        ],
+      );
+    } catch (error) {
+      this.logger.error(`Error saving cross-chain transaction ${tx.txId} to database:`, { error });
+    }
+  }
+
+  /**
+   * Performs a batch update of withdraw transactions in the database.
+   *
+   * This method constructs a single SQL query to update multiple transactions
+   * in one database operation, which is generally more efficient than
+   * individual updates.
+   *
+   * @param {Array<{txId: string, status: string, txTime: number}>} updates - An array of objects containing the transaction updates.
+   * @param {string} updates[].txId - The unique identifier of the transaction.
+   * @param {string} updates[].status - The new status of the transaction.
+   * @param {Date} updates[].txTime - The new timestamp of the transaction.
+   * @returns {Promise<number>} A promise that resolves to the number of rows affected by the update.
+   * @throws {Error} If there's an error during the database operation.
+   */
+  private async batchUpdateWithdrawTransactions(
+    updates: Array<{ txId: string; status: string; txTime: Date }>,
+  ): Promise<number> {
+    if (updates.length === 0) return 0;
+
+    const sql = `
+    UPDATE t_withdraw_btc_txs
+    SET status = CASE tx_id ${updates.map(() => "WHEN ? THEN ?").join(" ")} ELSE status END,
+        tx_time = CASE tx_id ${updates.map(() => "WHEN ? THEN ?").join(" ")} ELSE tx_time END
+    WHERE tx_id IN (${updates.map(() => "?").join(",")})
+  `;
+
+    const params = [
+      ...updates.flatMap((u) => [u.txId, u.status]),
+      ...updates.flatMap((u) => [u.txId, u.txTime]),
+      ...updates.map((u) => u.txId),
+    ];
+
+    try {
+      const result = await DBHelper.queryMysql(sql, params);
+      const affectedRows = result.affectedRows || 0;
+      this.logger.info(`Successfully updated ${affectedRows} transactions`);
+      return affectedRows;
+    } catch (error) {
+      this.logger.error(`Error batch updating transactions:`, { error });
+      throw error;
+    }
+  }
+
+  /**
+   * Initialize the class by loading processed transactions
+   * @private
+   */
+  private async init(): Promise<void> {
+    try {
+      // Get contract state
+      const contractNonce = await this.utxoGateway.inboundNonce(ClientChainId[ClientChain.BTC]);
+      let contractTxId: string | null = null;
+      if (contractNonce > 0) {
+        const txIdBytes = await this.utxoGateway.nonceToClientTxId(ClientChainId[ClientChain.BTC], contractNonce);
+        if (txIdBytes.length === 0) {
+          throw new Error(`No client tx id found for nonce ${contractNonce}`);
+        }
+        contractTxId = ethers.hexlify(txIdBytes).slice(2); // Remove '0x' prefix
       }
 
-      // Set up a timeout timer to prevent the process from hanging indefinitely
-      this.timer = setTimeout(() => {
-        this.logger.error("Process timeout, stopping monitoring...");
-        this.isMonitoringActive = false; // Set flag to stop monitoring
-      }, this.timeoutSecond * 1000);
+      // Get local DB state
+      const localMaxNonce = await this.getMaxNonce();
 
-      // Check if monitoring is active
-      if (!this.isMonitoringActive) {
-        this.logger.info("Monitoring has been stopped.");
+      if (localMaxNonce === null) {
+        // Local DB empty, use contract state
+        this.startFromNonce = contractNonce;
+        this.startFromTxId = contractTxId;
+        this.logger.info(`Starting from contract state: nonce ${contractNonce}`);
         return;
       }
 
-      // Initialize state before each monitoring round
-      await this.init();
-
-      // Perform monitoring operation
-      await this.monitorTransactions(btcConfig.VAULT_ADDRESS);
-
-      // After operation is complete, clear the timeout timer
-      if (this.timer != null) {
-        clearTimeout(this.timer);
-        this.timer = null;
+      // Always start from the higher nonce
+      if (localMaxNonce > contractNonce) {
+        this.startFromNonce = localMaxNonce;
+        this.startFromTxId = await this.getClientTxIdByNonce(ClientChain.BTC, localMaxNonce);
+        this.logger.info(`Starting from local state: nonce ${localMaxNonce}`);
+      } else {
+        this.startFromNonce = contractNonce;
+        this.startFromTxId = contractTxId;
+        this.logger.info(`Starting from contract state: nonce ${contractNonce}`);
       }
+    } catch (error) {
+      this.logger.error("Error in initializing btcMonitor:", {
+        error: error instanceof Error ? { message: error.message, stack: error.stack } : { message: String(error) },
+      });
+      throw error;
+    }
+  }
 
-      // Schedule the next monitoring run
-      setTimeout(() => this.runMonitoring(), this.okInterval);
-    } catch (ex) {
-      this.logger.error("Error during monitoring:", { error: ex });
-      // Retry after error interval
-      setTimeout(() => this.runMonitoring(), this.errInterval);
+  /**
+   * Retrieves the maximum nonce value from deposit XRP transactions
+   * @private
+   * @returns {Promise<bigint | null>} The maximum nonce value as BigInt, or null if not found or on error
+   * @throws {Error} When a database query fails
+   */
+  private async getMaxNonce(): Promise<bigint | null> {
+    try {
+      const results = await DBHelper.queryMysql("SELECT MAX(nonce) as max_nonce FROM t_deposit_btc_txs");
+      return results[0]?.max_nonce ? BigInt(results[0].max_nonce) : null;
+    } catch (error) {
+      this.logger.error("Error getting max stake nonce:", { error });
+      return null;
+    }
+  }
+
+  /**
+   * Retrieves the transaction ID for a given client chain and nonce from deposit XRP transactions
+   * @private
+   * @param {ClientChain} clientChain - The client chain identifier
+   * @param {bigint} nonce - The nonce value to search for
+   * @returns {Promise<string | null>} The transaction ID if found, null otherwise or on error
+   * @throws {Error} When a database query fails
+   */
+  private async getClientTxIdByNonce(clientChain: ClientChain, nonce: bigint): Promise<string | null> {
+    try {
+      const results = await DBHelper.queryMysql(
+        "SELECT tx_id FROM t_deposit_btc_txs WHERE from_chain = ? AND nonce = ?",
+        [clientChain, nonce],
+      );
+      return results[0]?.tx_id.slice(2) || null; //remove 0x
+    } catch (error) {
+      this.logger.error("Error getting client tx id by nonce:", { error });
+      return null;
+    }
+  }
+
+  /**
+   * Updates the status and transaction time of a withdrawal transaction.
+   * This method updates the status and transaction time in the database
+   * for a given Bitcoin withdrawal transaction ID.
+   * @private
+   * @async
+   * @param {string} txId - The transaction ID to update.
+   * @param {string} status - The new status of the transaction.
+   * @param {number} txTime - The transaction time as a Unix timestamp.
+   * @returns {Promise<boolean>} A promise that resolves to true if the update was successful, false otherwise.
+   * @throws {Error} If there's an error updating the database.
+   */
+  private async updateWithdrawTransaction(txId: string, status: string, txTime: number): Promise<boolean> {
+    try {
+      const result = await DBHelper.queryMysql(
+        "UPDATE t_withdraw_btc_txs SET status = ?, tx_time = ? WHERE tx_id = ?",
+        [status, txTime, txId],
+      );
+
+      if (result.affectedRows > 0) {
+        this.logger.info(`Successfully updated transaction ${txId} with status ${status} and time ${txTime}`);
+        return true;
+      } else {
+        this.logger.warn(`No transaction found with ID ${txId}`);
+        return false;
+      }
+    } catch (error) {
+      this.logger.error(`Error updating transaction ${txId}:`, { error });
+      throw error;
     }
   }
 
@@ -699,14 +731,5 @@ class MonitorBtcSrv {
   }
 }
 
-async function main() {
-  try {
-    const monitor = new MonitorBtcSrv(300, 60000, 30000);
-    await monitor.start();
-  } catch (error) {
-    console.error("Failed to start Bitcoin monitor service:", error);
-    process.exit(1);
-  }
-}
-
-main();
+const monitor = new MonitorBtcSrv(180, 15000, 10000);
+monitor.start();

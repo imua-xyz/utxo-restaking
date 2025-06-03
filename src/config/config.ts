@@ -45,6 +45,9 @@ export const imuaChainConfig = {
   get WALLET_PRIV_KEY() {
     return getEnv("WALLET_PRIV_KEY")!.trim();
   },
+  get START_BLOCK_HEIGHT() {
+    return parseInt(getEnv("START_BLOCK_HEIGHT", "3")!.trim(), 10);
+  },
 };
 
 /**

@@ -6,19 +6,21 @@ export enum ClientChain {
   IMUA = "IMUA",
   BTC = "BTC",
   DOGE = "DOGE",
+  XRP = "XRP",
 }
 
 export const ClientChainId: Record<ClientChain, number> = {
   [ClientChain.IMUA]: 0,
   [ClientChain.BTC]: 1,
-  [ClientChain.DOGE]: 2,
+  [ClientChain.XRP]: 2,
+  [ClientChain.DOGE]: 3,
 } as const;
 
 export interface PegOutRequest {
   clientChainId: number;
   nonce: number;
   requester: string;
-  clientAddress: string; // bytes in Solidity maps to string in TypeScript
+  clientAddress: string; // bytes in Solidity map to string in TypeScript
   amount: bigint;
   withdrawType: number;
 }
@@ -29,7 +31,7 @@ export interface StakeMsg {
   clientTxId: Uint8Array | string; // client chain tx id(bytes32)
   clientAddress: Uint8Array | string; // The address of the depositor on the source chain
   imuachainAddress: string; // The address of the depositor on the Imua chain
-  operator: string; // The operator to delegate to, would only deposit to imua address if operator is empty
+  operator: string; // The operator to delegate to, would only deposit to imua address if the operator is empty
   amount: ethers.BigNumberish; // Deposit amount
 }
 
@@ -49,9 +51,6 @@ export const StakeMsgSchema = [
 export interface CrossChainTx {
   /** Nonce of the transaction */
   nonce: bigint;
-
-  /** Unique identifier: lowercase(txId-vout) */
-  txTag: string;
 
   /** Transaction ID */
   txId: string;
@@ -96,25 +95,27 @@ export interface EventData {
   // Token involved in the event
   token?: string;
 
-  // Amount of tokens involved in the event
-  amount: string;
+  // Number of tokens involved in the event
+  amount?: string;
 
   // Updated balance after the event
-  updatedBalance: string;
+  updatedBalance?: string;
 
   //Optional: requestId for withdrawpincipal or withdrawreward
   requestId?: string;
 
-  // Optional: Bitcoin transaction id
+  // Optional: clientChain transaction id
   clientTxId?: string;
 
-  // Optional: Btc address of the depositor
+  // Optional: client address of the depositor
   depositorClientChainAddr?: string;
 
   // Optional: Imua address of the depositor
   depositorImAddr?: string;
 
-  // Optional: Btc address of the withdrawer
+  // Optional:the withdrawal type:principal:1 or reward: 2 type
+  withdrawType?: number;
+  // Optional: client address of the withdrawer
   withdrawerClientChainAddr?: string;
 
   // Optional: Imua address of the withdrawer
@@ -134,6 +135,6 @@ export interface EventData {
 export enum Status {
   Pending = "pending", // Transaction is pending
   Processing = "processing", // Transaction is being processed
-  Success = "success", // Transaction was successful
+  Success = "success", // The Transaction was successful
   Failed = "failed", // Transaction failed
 }

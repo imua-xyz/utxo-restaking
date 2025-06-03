@@ -5,6 +5,7 @@ import { btcConfig, imuaChainConfig } from "../config/config";
 import { DBHelper } from "../utils/dbhelper";
 import { convertToBigDecimal, utf8BytesToString } from "../utils/utf8Utils";
 import { createLogger } from "../utils/logger";
+import { setGlobalLogger } from "../utils/proxyLogger";
 import { ClientChain, EventData, Status } from "../types/crossChainTxTypes";
 import utxoGatewayABI from "../abi/utxogateway.json";
 
@@ -19,12 +20,11 @@ class MonitorImuaSrv {
   private utxoContract: ethers.Contract;
 
   private readonly DEPOSIT_COMPLETED_EVENT = "DepositCompleted";
-  private readonly WITHDRAW_PRINCIPAL_COMPLETED_EVENT = "WithdrawPrincipalCompleted";
-  private readonly WITHDRAW_REWARD_COMPLETED_EVENT = "WithdrawRewardCompleted";
-  private readonly DEPOSIT_AND_DELEGATION_COMPLETED_EVENT = "DepositAndDelegationCompleted";
   private readonly WITHDRAW_PRINCIPAL_REQUESTED_EVENT = "WithdrawPrincipalRequested";
   private readonly WITHDRAW_REWARD_REQUESTED_EVENT = "WithdrawRewardRequested";
-  private readonly PEG_OUT_PROCESSED_EVENT = "PegOutProcessed";
+  private readonly DEPOSIT_AND_DELEGATION_COMPLETED_EVENT = "DepositAndDelegationCompleted";
+  private readonly PEG_OUT_PROCESSED_EVENT = "PegOutRequestProcessed";
+  private readonly PEG_OUT_PROCESSING_EVENT = "PegOutRequestProcessing";
   private readonly TRANSACTION_EXPIRED_EVENT = "TransactionExpired";
   private readonly PROOF_SUBMITTED_EVENT = "ProofSubmitted";
 
@@ -44,11 +44,13 @@ class MonitorImuaSrv {
       logDir: "logs/imuasrv",
       level: "debug",
     });
-    this.setupSignalHandlers();
+    // Set it as the global logger, which will flush any cached logs
+    setGlobalLogger(this.logger);
     this.imuaProvider = imuaChainConfig.IMUA_RPC.startsWith("ws")
       ? new ethers.WebSocketProvider(imuaChainConfig.IMUA_RPC)
       : new ethers.JsonRpcProvider(imuaChainConfig.IMUA_RPC);
     this.utxoContract = new ethers.Contract(imuaChainConfig.CONTRACT_ADDRESS, utxoGatewayABI, this.imuaProvider);
+    this.setupSignalHandlers();
   }
 
   /**
@@ -57,28 +59,84 @@ class MonitorImuaSrv {
    * @returns {void} Does not return any value.
    */
   private setupSignalHandlers(): void {
-    process.on("SIGINT", () => {
-      this.logger.info("Received SIGINT. Gracefully shutting down.");
-      this.stop();
+    const signals = ["SIGINT", "SIGTERM", "SIGQUIT"];
+    signals.forEach((signal) => {
+      process.on(signal, () => {
+        this.logger.info(`Received ${signal}. Gracefully shutting down.`);
+        this.stop();
+      });
     });
 
-    process.on("SIGTERM", () => {
-      this.logger.info("Received SIGTERM. Gracefully shutting down.");
+    process.on("uncaughtException", (error) => {
+      this.logger.error("Uncaught Exception:", error);
+      this.stop();
+    });
+    process.on("unhandledRejection", (reason, promise) => {
+      this.logger.error("Unhandled Rejection at:", promise, "reason:", reason);
       this.stop();
     });
   }
 
   /**
-   * Stops the MonitorImuaSrv.
-   * @public
+   * Gracefully stops the MonitorImuaSrv service.
+   * - Ensures idempotency: multiple calls to stop() are safe.
+   * - Clears timers, removes contract event listeners, and closes providers.
+   * - Ensures all resources are released and logs are flushed before exit.
+   * @returns {void}
    */
   public stop(): void {
-    this.isMonitoringActive = false;
-    if (this.timer) {
-      clearTimeout(this.timer);
-      this.timer = null;
+    try {
+      // Mark monitoring as inactive to prevent further actions
+      this.isMonitoringActive = false;
+      // 1. Clear any active timer to prevent scheduled tasks
+      if (this.timer) {
+        clearTimeout(this.timer);
+        this.timer = null;
+      }
+      // 2. Remove all contract event listeners to prevent memory leaks
+      const removeContractListeners = () => {
+        if (this.utxoContract) {
+          this.utxoContract.removeAllListeners();
+          this.logger.info("UTXO contract listeners removed successfully");
+        }
+      };
+      // 3. Close IMUA WebSocket provider if it is being used
+      const closeImuaProvider = async () => {
+        if (this.imuaProvider instanceof ethers.WebSocketProvider) {
+          try {
+            await this.imuaProvider.destroy();
+            this.logger.info("IMUA WebSocket provider closed successfully");
+          } catch (err) {
+            this.logger.warn("Error closing IMUA provider:", err);
+          }
+        }
+        // ethers.JsonRpcProvider does not require explicit closing
+      };
+      // 4. Execute all cleanup tasks in sequence
+      Promise.resolve()
+        .then(closeImuaProvider)
+        .then(removeContractListeners)
+        .then(async () => {
+          this.logger.info("MonitorImuaSrv stopped gracefully");
+        })
+        .catch((error) => {
+          this.logger.error("Error during shutdown:", error);
+          // Re-throw to ensure process exits with error code
+          throw error;
+        })
+        .finally(() => {
+          // Add a small delay to ensure logs are written, and connections are closed
+          setTimeout(() => {
+            process.exit(0);
+          }, 1000);
+        });
+    } catch (error) {
+      this.logger.error("Critical error during shutdown:", error);
+      // Force exit after error
+      setTimeout(() => {
+        process.exit(1);
+      }, 1000);
     }
-    this.logger.info("MonitorImuaSrv stopped");
   }
 
   /**
@@ -88,7 +146,7 @@ class MonitorImuaSrv {
    * @returns {Promise<void>}
    */
   public async start(errInterval?: number, okInterval?: number): Promise<void> {
-    this.logger.info("Starting Imua chain client node service...");
+    this.logger.info("Starting MonitorImuaSrv service...");
     if (errInterval) this.errInterval = errInterval;
     if (okInterval) this.okInterval = okInterval;
 
@@ -100,13 +158,13 @@ class MonitorImuaSrv {
     });
 
     // Start the monitoring loop
-    this.runMonitoring()
-      .then(() => {
-        this.logger.info("Monitoring started successfully.");
-      })
-      .catch((error) => {
-        this.logger.error("Error starting monitoring:", { error });
+    this.runMonitoring().catch((error) => {
+      this.logger.error("❌ Error in runMonitoring loop:", {
+        error: error instanceof Error ? error.message : String(error),
+        stack: error instanceof Error ? error.stack : undefined,
       });
+    });
+    this.logger.info("✅ MonitorImuaSrv initialized and monitoring loop started");
   }
 
   /**
@@ -115,12 +173,15 @@ class MonitorImuaSrv {
    */
   private async runMonitoring(): Promise<void> {
     try {
+      if (!this.timer) {
+        this.logger.info("🔄 MonitorImuaSrv runMonitoring loop active - watching for transactions");
+      }
       // Clear existing timer (if any)
       if (this.timer != null) {
         clearTimeout(this.timer);
       }
 
-      // Set up a timeout timer to prevent the process from hanging indefinitely
+      // Set up a timeout timer to prevent the process from freezing indefinitely
       this.timer = setTimeout(() => {
         this.logger.error("Process timeout, stopping monitoring...");
         this.isMonitoringActive = false; // Set flag to stop monitoring
@@ -138,7 +199,7 @@ class MonitorImuaSrv {
         await this.scanBlocks();
       }
 
-      // After operation is complete, clear the timeout timer
+      // After the operation is complete, clear the timeout timer
       if (this.timer != null) {
         clearTimeout(this.timer);
         this.timer = null;
@@ -159,11 +220,10 @@ class MonitorImuaSrv {
    */
   private listenForEvents(): void {
     this.listenForEvent(this.DEPOSIT_COMPLETED_EVENT, this.handleDepositCompletedEvent.bind(this));
-    this.listenForEvent(this.WITHDRAW_PRINCIPAL_COMPLETED_EVENT, this.handleWithdrawPrincipalCompletedEvent.bind(this));
-    this.listenForEvent(this.WITHDRAW_REWARD_COMPLETED_EVENT, this.handleWithdrawRewardCompletedEvent.bind(this));
     this.listenForEvent(this.WITHDRAW_PRINCIPAL_REQUESTED_EVENT, this.handleWithdrawPrincipalRequestedEvent.bind(this));
     this.listenForEvent(this.WITHDRAW_REWARD_REQUESTED_EVENT, this.handleWithdrawRewardRequestedEvent.bind(this));
-    // this.listenForEvent(this.PEG_OUT_PROCESSED_EVENT, this.handlePegOutProcessedEvent.bind(this));
+    this.listenForEvent(this.PEG_OUT_PROCESSED_EVENT, this.handlePegOutProcessedEvent.bind(this));
+    this.listenForEvent(this.PEG_OUT_PROCESSING_EVENT, this.handlePegOutProcessingEvent.bind(this));
     this.listenForEvent(this.TRANSACTION_EXPIRED_EVENT, this.handleTransactionExpiredEvent.bind(this));
     this.listenForEvent(this.PROOF_SUBMITTED_EVENT, this.handleProofSubmittedEvent.bind(this));
   }
@@ -183,7 +243,7 @@ class MonitorImuaSrv {
    * Parse event data
    * @param {any} args - The event arguments
    * @param {string} eventType - The type of the event
-   * @returns {EventData | null} Parsed event data or null if event type is unknown
+   * @returns {EventData | null} Parsed event data or null if an event type is unknown
    * @private
    */
   private parseEventData(args: any, eventType: string): EventData | null {
@@ -197,20 +257,18 @@ class MonitorImuaSrv {
           amount: args.amount.toString(),
           updatedBalance: args.updatedBalance.toString(),
         };
-      case this.WITHDRAW_PRINCIPAL_COMPLETED_EVENT:
       case this.WITHDRAW_PRINCIPAL_REQUESTED_EVENT:
         return {
           clientChainId: args.clientChainId,
           requestId: args.requestId.toString(),
           withdrawerImAddr: args.withdrawerImAddr,
           withdrawerClientChainAddr: utf8BytesToString(args.withdrawerClientChainAddr),
-          amount: convertToBigDecimal(args.amount),
-          updatedBalance: convertToBigDecimal(args.updatedBalance),
+          amount: args.amount.toString(),
+          updatedBalance: args.updatedBalance.toString(),
           txId: args.txId,
           txTime: args.txTime,
         };
       case this.WITHDRAW_REWARD_REQUESTED_EVENT:
-      case this.WITHDRAW_REWARD_COMPLETED_EVENT:
         return {
           clientChainId: args.clientChainId,
           requestId: args.requestId,
@@ -222,10 +280,20 @@ class MonitorImuaSrv {
           txTime: args.txTime,
         };
       case this.PEG_OUT_PROCESSED_EVENT:
-      // return {
-      //   requestId: args.requestId,
-      //   clientTxId: utf8BytesToString(args.clientTxId),
-      // };
+        return {
+          clientChainId: args.clientChainId,
+          requestId: args.requestNonce,
+          clientTxId: args.pegOutTxId,
+        };
+      case this.PEG_OUT_PROCESSING_EVENT:
+        return {
+          withdrawType: args.withdrawType,
+          clientChainId: args.clientChainId,
+          requestId: args.requestNonce.toString(),
+          withdrawerImAddr: args.requester,
+          withdrawerClientChainAddr: utf8BytesToString(args.clientAddress),
+          amount: args.amount.toString(),
+        };
       default:
         return null; // Ignore unknown event types
     }
@@ -239,7 +307,14 @@ class MonitorImuaSrv {
   private async handleDepositCompletedEvent(...args: any[]) {
     const [clientChainId, clientTxId, depositorImAddr, depositorBtcAddr, amount, updatedBalance] = args;
     const eventData = this.parseEventData(
-      { clientChainId, clientTxId, depositorImAddr, depositorBtcAddr, amount, updatedBalance },
+      {
+        clientChainId,
+        clientTxId,
+        depositorImAddr,
+        depositorBtcAddr,
+        amount,
+        updatedBalance,
+      },
       this.DEPOSIT_COMPLETED_EVENT,
     );
     if (!eventData) return; // Ignore unknown event types
@@ -247,54 +322,10 @@ class MonitorImuaSrv {
 
     try {
       await this.updateDepositBtcTxStatus(eventData.clientTxId!, Status.Success);
+
       this.logger.info("Deposit logged successfully");
     } catch (error) {
       this.logger.error("Error processing deposit event:", error);
-    }
-  }
-
-  /**
-   * Handle WithdrawPrincipalCompleted event
-   * @param {...any} args - Event arguments
-   * @private
-   */
-  private async handleWithdrawPrincipalCompletedEvent(...args: any[]) {
-    const [clientChainId, requestId, withdrawerImuaAddr, withdrawerClientChainAddr, amount, updatedBalance] = args;
-    const eventData = this.parseEventData(
-      { clientChainId, requestId, withdrawerImuaAddr, withdrawerClientChainAddr, amount, updatedBalance },
-      this.WITHDRAW_PRINCIPAL_COMPLETED_EVENT,
-    );
-    if (!eventData) return; // Ignore unknown event types
-    this.logger.info(`${this.WITHDRAW_PRINCIPAL_COMPLETED_EVENT} event detected:`, eventData);
-
-    try {
-      await this.updateWithdrawalStatus(eventData, "principal");
-      this.logger.info("Principal withdrawal completed:", eventData);
-    } catch (error) {
-      this.logger.error("Error processing principal withdrawal event:", error);
-    }
-  }
-
-  /**
-   * Handle WithdrawRewardCompleted event
-   * @param {...any} args - Event arguments
-   * @private
-   */
-  private async handleWithdrawRewardCompletedEvent(...args: any[]) {
-    const [clientChainId, requestId, withdrawerImuaAddr, withdrawerClientChainAddr, amount, updatedBalance] = args;
-
-    const eventData = this.parseEventData(
-      { clientChainId, requestId, withdrawerImuaAddr, withdrawerClientChainAddr, amount, updatedBalance },
-      this.WITHDRAW_REWARD_COMPLETED_EVENT,
-    );
-    if (!eventData) return; // Ignore unknown event types
-    this.logger.info(`${this.WITHDRAW_REWARD_COMPLETED_EVENT} event detected:`, eventData);
-
-    try {
-      await this.updateWithdrawalStatus(eventData, "reward");
-      this.logger.info("Reward withdrawal completed:", eventData);
-    } catch (error) {
-      this.logger.error("Error processing reward withdrawal event:", error);
     }
   }
 
@@ -318,7 +349,16 @@ class MonitorImuaSrv {
     ] = args;
 
     const eventData = this.parseEventData(
-      { clientChainId, requestId, withdrawerImuaAddr, withdrawerClientChainAddr, amount, updatedBalance, txId, txTime },
+      {
+        clientChainId,
+        requestId,
+        withdrawerImuaAddr,
+        withdrawerClientChainAddr,
+        amount,
+        updatedBalance,
+        txId,
+        txTime,
+      },
       this.WITHDRAW_PRINCIPAL_REQUESTED_EVENT,
     );
     if (!eventData) return; // Ignore unknown event types
@@ -356,7 +396,16 @@ class MonitorImuaSrv {
       txTime,
     ] = args;
     const eventData = this.parseEventData(
-      { clientChainId, requestId, withdrawerImAddr, withdrawerClientChainAddr, amount, updatedBalance, txId, txTime },
+      {
+        clientChainId,
+        requestId,
+        withdrawerImAddr,
+        withdrawerClientChainAddr,
+        amount,
+        updatedBalance,
+        txId,
+        txTime,
+      },
       this.WITHDRAW_REWARD_REQUESTED_EVENT,
     );
     if (!eventData) return; // Ignore unknown event types
@@ -382,19 +431,106 @@ class MonitorImuaSrv {
    * @private
    */
   private async handlePegOutProcessedEvent(...args: any[]) {
-    const [requestId, clientTxId] = args;
-    const eventData = this.parseEventData({ requestId, clientTxId }, this.PEG_OUT_PROCESSED_EVENT);
+    const [clientChainId, requestNonce, pegOutTxId] = args;
+    const eventData = this.parseEventData({ clientChainId, requestNonce, pegOutTxId }, this.PEG_OUT_PROCESSED_EVENT);
     if (!eventData) return;
     this.logger.info(`${this.PEG_OUT_PROCESSED_EVENT} event detected:`, eventData);
-
     try {
-      await this.updatePegOutStatus(eventData.requestId!, "processed");
-      this.logger.info("Peg-out processed successfully");
+      await this.updatePegOutStatus(eventData.requestId!, Status.Success);
+      this.logger.info("Finish peg-out processed successfully", {
+        requestId: eventData.requestId,
+      });
     } catch (error) {
-      this.logger.error("Error processing peg-out processed event:", error);
+      this.logger.error("Error in processing peg-out processed event:", error);
+    }
+  }
+  /**
+   * Handle PegOutProcessing event
+   * This event is emitted when a peg-out request is being processed
+   * @param {...any} args - Event arguments
+   * @private
+   */
+  private async handlePegOutProcessingEvent(...args: any[]) {
+    const [withdrawType, clientChainId, requestNonce, requester, clientAddress, amount] = args;
+    const eventData = this.parseEventData(
+      {
+        withdrawType,
+        clientChainId,
+        requestNonce,
+        requester,
+        clientAddress,
+        amount,
+      },
+      this.PEG_OUT_PROCESSING_EVENT,
+    );
+    if (!eventData) return;
+    this.logger.info(`${this.PEG_OUT_PROCESSING_EVENT} event detected:`, eventData);
+    try {
+      // Update the peg-out request status to "processing" in the database
+      await this.updatePegOutStatus(eventData.requestId!, Status.Processing);
+      // Insert a new record in the peg_out_processing table
+      // await this.insertPegOutProcessingRecord(
+      //   eventData.withdrawType!,
+      //   eventData.clientChainId,
+      //   eventData.requestId!,
+      //   eventData.withdrawerImAddr!,
+      //   eventData.withdrawerClientChainAddr!,
+      //   eventData.amount!,
+      // );
+      this.logger.info("Peg-out processing status updated successfully", {
+        requestId: eventData.requestId,
+        withdrawerClientChainAddr: eventData.withdrawerClientChainAddr,
+        amount: eventData.amount,
+      });
+    } catch (error) {
+      this.logger.error("Error processing peg-out processing event:", {
+        error,
+        eventData,
+      });
     }
   }
 
+  /**
+   * Insert a record for a peg-out processing event
+   * @param {number} withdrawType - Withdraw type (1: principal, 2: reward)
+   * @param {string} clientChainId - Client chain ID
+   * @param {string} requestNonce - Request nonce
+   * @param {string} requester - Requester address
+   * @param {string} clientAddress - Client chain address
+   * @param {string} amount - Amount being transferred
+   * @returns {Promise<void>}
+   * @private
+   */
+  private async insertPegOutProcessingRecord(
+    withdrawType: number,
+    clientChainId: string,
+    requestNonce: string,
+    requester: string,
+    clientAddress: string,
+    amount: string,
+  ): Promise<void> {
+    try {
+      // Convert withdrawType to a readable string for better database records
+      const withdrawTypeStr = withdrawType === 1 ? "principal" : "reward";
+      await DBHelper.queryMysql(
+        "INSERT INTO peg_out_processing (withdraw_type, client_chain_id, request_nonce, requester, client_address, amount, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, NOW())",
+        [withdrawTypeStr, clientChainId, requestNonce, requester, clientAddress, amount, "processing"],
+      );
+      this.logger.info("Inserted peg-out processing record", {
+        requestNonce,
+        clientAddress,
+        amount,
+        withdrawType: withdrawTypeStr,
+      });
+    } catch (error) {
+      this.logger.error("Error in inserting peg-out processing record:", {
+        error,
+        requestNonce,
+        clientAddress,
+      });
+      throw error; // Re-throw to allow caller to handle
+    }
+  }
   /**
    * Handle TransactionExpired event
    * @param {...any} args - Event arguments
@@ -436,18 +572,26 @@ class MonitorImuaSrv {
   }
 
   /**
-   * Update PegOut status
-   * @param {string} requestId - The request ID
+   * Update PegOut status in t_withdraw_imua_txs table using a single SQL query
+   * Only updates if the current status is different from the new status
+   * @param {string} requestNonce - The request nonce
    * @param {string} status - The new status
    * @returns {Promise<void>}
    * @private
    */
-  private async updatePegOutStatus(requestId: string, status: string): Promise<void> {
+  private async updatePegOutStatus(requestNonce: string, status: string): Promise<void> {
     try {
-      await DBHelper.queryMysql("UPDATE peg_out_requests SET status = ? WHERE request_id = ?", [status, requestId]);
-      this.logger.info(`Updated peg-out request status: ${requestId} -> ${status}`);
+      // Use a single SQL statement with a condition to only update if the status is different
+      const result = await DBHelper.queryMysql(
+        "UPDATE t_withdraw_imua_txs SET status = ? WHERE nonce = ? AND status != ?",
+        [status, requestNonce, status],
+      );
+      this.logger.info(`Finish updatePegOutStatus for : ${requestNonce} -> '${status}'`, { sqlInfo: result.info });
     } catch (error) {
-      this.logger.error(`Error updating peg-out request status for ${requestId}:`, error);
+      this.logger.error(
+        `Error in updatePegOutStatus for ${requestNonce}:`,
+        error instanceof Error ? { message: error.message, stack: error.stack } : { error },
+      );
     }
   }
 
@@ -477,7 +621,7 @@ class MonitorImuaSrv {
    */
   private async recordProofSubmission(clientTxId: string, witness: string, message: string): Promise<void> {
     try {
-      await DBHelper.queryMysql("INSERT INTO proof_submissions (tx_tag, witness, message) VALUES (?, ?, ?)", [
+      await DBHelper.queryMysql("INSERT INTO proof_submissions (tx_id, witness, message) VALUES (?, ?, ?)", [
         clientTxId,
         witness,
         message,
@@ -503,18 +647,14 @@ class MonitorImuaSrv {
     while (lastScannedBlock < latestBlock) {
       const endBlock = Math.min(lastScannedBlock + batchSize, latestBlock);
 
-      this.logger.info(`Scanning blocks ${lastScannedBlock + 1} to ${endBlock}...`);
+      this.logger.info(`Scanning blocks from ${lastScannedBlock + 1} to ${endBlock}...`);
 
-      // Fetch multiple blocks in parallel
-      const blockPromises = [];
+      // Process blocks in the current batch
       for (let blockNumber = lastScannedBlock + 1; blockNumber <= endBlock; blockNumber++) {
-        blockPromises.push(this.imuaProvider.getBlock(blockNumber, true));
-      }
-      const blocks = await Promise.all(blockPromises);
+        const block = await this.imuaProvider.getBlock(blockNumber, true);
 
-      // Process fetched blocks
-      for (const block of blocks) {
-        if (block && block.transactions) {
+        if (block && block.transactions.length > 0) {
+          this.logger.debug(`Processing block ${blockNumber} with ${block.transactions.length} transactions`);
           await this.processBlockTransactions(block);
         }
       }
@@ -570,12 +710,11 @@ class MonitorImuaSrv {
         // Store all event names in an array for easy iteration and management
         const eventNames = [
           this.DEPOSIT_COMPLETED_EVENT,
-          this.WITHDRAW_PRINCIPAL_COMPLETED_EVENT,
-          this.WITHDRAW_REWARD_COMPLETED_EVENT,
           this.DEPOSIT_AND_DELEGATION_COMPLETED_EVENT,
           this.WITHDRAW_PRINCIPAL_REQUESTED_EVENT,
           this.WITHDRAW_REWARD_REQUESTED_EVENT,
           this.PEG_OUT_PROCESSED_EVENT,
+          this.PEG_OUT_PROCESSING_EVENT,
           this.TRANSACTION_EXPIRED_EVENT,
           this.PROOF_SUBMITTED_EVENT,
         ];
@@ -591,7 +730,7 @@ class MonitorImuaSrv {
         // Flatten the array of events into a single array
         const allEvents = eventsArray.flat();
 
-        // Sort events by block number and transaction index to ensure correct processing order
+        // Sort events by block number and transaction index to ensure the correct processing order
         allEvents.sort((a, b) => a.blockNumber - b.blockNumber || a.transactionIndex - b.transactionIndex);
 
         // Process each event
@@ -633,17 +772,17 @@ class MonitorImuaSrv {
   private async getLastScannedBlock(): Promise<number> {
     try {
       const result = await DBHelper.queryMysql("SELECT MAX(block_number) as lastBlock FROM t_scanned_imua_blocks");
-      return result[0].lastBlock || 0;
+      return result[0].lastBlock || imuaChainConfig.START_BLOCK_HEIGHT;
     } catch (error) {
       this.logger.error("Error fetching last scanned block:", error);
-      return 0;
+      return imuaChainConfig.START_BLOCK_HEIGHT;
     }
   }
 
   /**
    * Update or insert the last scanned block number in the database
    * @param {number} currentBlockNumber - New block number to update to
-   * @param {number} lastScannedBlockNumber - Previous block number (0 if it's the first time)
+   * @param {number} lastScannedBlockNumber - Previous block number (imuaChainConfig.START_BLOCK_HEIGH if it's the first time)
    * @returns {Promise<void>}
    * @private
    */
@@ -652,7 +791,7 @@ class MonitorImuaSrv {
       let query: string;
       let params: number[];
 
-      if (lastScannedBlockNumber === 0) {
+      if (lastScannedBlockNumber === imuaChainConfig.START_BLOCK_HEIGHT) {
         // First time or reset: Insert new record
         query = "INSERT INTO t_scanned_imua_blocks (block_number) VALUES (?) ON DUPLICATE KEY UPDATE block_number = ?";
         params = [currentBlockNumber, currentBlockNumber];
@@ -665,7 +804,7 @@ class MonitorImuaSrv {
       const result = await DBHelper.queryMysql(query, params);
 
       if (result.affectedRows > 0) {
-        if (lastScannedBlockNumber === 0) {
+        if (lastScannedBlockNumber === imuaChainConfig.START_BLOCK_HEIGHT) {
           this.logger.info(`Inserted or reset scanned block to: ${currentBlockNumber}`);
         } else {
           this.logger.info(`Updated last scanned block from ${lastScannedBlockNumber} to ${currentBlockNumber}`);
@@ -674,7 +813,9 @@ class MonitorImuaSrv {
         this.logger.warn(`No update performed. Current block ${lastScannedBlockNumber} not found in database.`);
       }
     } catch (error) {
-      this.logger.error(`Error updating last scanned block to ${currentBlockNumber}:`, error);
+      this.logger.error(`Error updating last scanned block to ${currentBlockNumber}:`, {
+        error: error instanceof Error ? { message: error.message, stack: error.stack } : { message: String(error) },
+      });
     }
   }
 
@@ -706,7 +847,7 @@ class MonitorImuaSrv {
     try {
       // Insert transaction record with provided status
       const insertResult = await DBHelper.queryMysql(
-        "INSERT INTO t_withdraw_imua_txs (tx_tag, tx_id, from_chain, to_chain, from_address, to_address, amount, fee, tx_time, type, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO t_withdraw_imua_txs (nonce, tx_id, from_chain, to_chain, from_address, to_address, amount, fee, tx_time, type, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         [
           eventData.requestId,
           eventData.txId,
@@ -836,7 +977,7 @@ class MonitorImuaSrv {
       eventName: parsedLog.name,
       eventSignature: parsedLog.signature,
       transactionHash: txHash,
-      //Optionally add other properties if available
+      //Optionally, add other properties if available
       //...
     };
 
@@ -874,12 +1015,6 @@ class MonitorImuaSrv {
       case this.DEPOSIT_COMPLETED_EVENT:
         await this.handleDepositCompletedEvent(...args);
         break;
-      case this.WITHDRAW_PRINCIPAL_COMPLETED_EVENT:
-        await this.handleWithdrawPrincipalCompletedEvent(...args);
-        break;
-      case this.WITHDRAW_REWARD_COMPLETED_EVENT:
-        await this.handleWithdrawRewardCompletedEvent(...args);
-        break;
       case this.WITHDRAW_REWARD_REQUESTED_EVENT:
         await this.handleWithdrawRewardRequestedEvent(...args);
         break;
@@ -888,6 +1023,9 @@ class MonitorImuaSrv {
         break;
       case this.PEG_OUT_PROCESSED_EVENT:
         await this.handlePegOutProcessedEvent(...args);
+        break;
+      case this.PEG_OUT_PROCESSING_EVENT:
+        await this.handlePegOutProcessingEvent(...args);
         break;
       case this.TRANSACTION_EXPIRED_EVENT:
         await this.handleTransactionExpiredEvent(...args);
@@ -903,7 +1041,7 @@ class MonitorImuaSrv {
 }
 
 // Start the monitoring service
-const monitorService = new MonitorImuaSrv(300, 60000, 3000);
+const monitorService = new MonitorImuaSrv(300, 60000, 10000);
 monitorService.start().catch((error) => {
   const logger = createLogger({
     serviceName: "imuasrv",

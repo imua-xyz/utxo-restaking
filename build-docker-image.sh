@@ -1,15 +1,13 @@
 #!/bin/bash
 
 # Set image name and tag
-IMAGE_NAME="imua-utxo-restake"
-TAG="18.19.1"
+IMAGE_NAME="imua-btc-restake"
+TAG="22.14.0"
 
 # Build Docker image
 echo "Building Docker image..."
-docker build -t ${IMAGE_NAME}:${TAG} .
-
-# Check if the build was successful
-if [ $? -eq 0 ]; then
+# Check if the build was successful directly
+if docker build -t ${IMAGE_NAME}:${TAG} .; then
     echo "Docker image built successfully: ${IMAGE_NAME}:${TAG}"
 else
     echo "Error: Docker image build failed"
