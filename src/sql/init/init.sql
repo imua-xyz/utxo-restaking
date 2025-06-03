@@ -85,7 +85,7 @@ DROP TABLE IF EXISTS `t_withdraw_btc_txs`;
 CREATE TABLE `t_withdraw_btc_txs` (
     `id` INT AUTO_INCREMENT PRIMARY KEY,
     `nonce` BIGINT UNSIGNED NOT NULL,
-    `tx_id` VARCHAR(255) NOT NULL,
+    `tx_id` VARCHAR(255) NOT NULL DEFAULT '',
     `tx_time` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     `status` ENUM('pending', 'processing','success', 'failed') NOT NULL,
     `type` ENUM('undefined','principal', 'reward') NOT NULL,

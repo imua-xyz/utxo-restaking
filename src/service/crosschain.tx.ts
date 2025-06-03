@@ -220,16 +220,18 @@ export class CrossChainTxSrv {
     try {
       // Get all pending transactions for processing
       const pendingTxs = await this.getDepositPendingTransactions();
-      if (pendingTxs.length === 0) {
-        // this.logger.info("No more depositPendingTransactions to process");
-        return;
-      }
       this.logger.info(`Begin processDepositPendingTransactions for ${pendingTxs.length} pending transactions:`, {
         transactions: pendingTxs.map((tx) => ({
           nonce: tx.nonce,
           btcTxId: tx.txId,
         })),
       });
+
+      // If no pending transactions, exit early
+      if (pendingTxs.length === 0) {
+        return;
+      }
+
       // Process transactions in sequence based on their nonce values
       let currentNonce: bigint;
       const processedNonces = new Set<bigint>();
@@ -260,6 +262,7 @@ export class CrossChainTxSrv {
       throw error;
     }
   }
+
   /**
    * Processes a single transaction with retry mechanism
    * @param {Transaction} txToProcess - The transaction to process
@@ -313,18 +316,17 @@ export class CrossChainTxSrv {
       }
     }
   }
+
   /**
    * Processes all pending withdraw transactions by first checking the contract's current outbound nonce.
    * This method ensures that transactions are processed in the exact order required by the contract,
    * preventing any nonce mismatch issues.
-   *
    * The process:
    * 1. Retrieves all pending withdrawal transactions from database
    * 2. Gets the current expected nonce from the contract
    * 3. Find the transaction with matching nonce
    * 4. Processes that specific transaction
    * 5. Repeats until no more eligible transactions are found
-   *
    * @private
    * @returns {Promise<void>}
    */
@@ -332,16 +334,18 @@ export class CrossChainTxSrv {
     try {
       // Get all pending transactions (already sorted by nonce)
       const pendingTxs = await this.getWithdrawPendingTransactions();
-      if (pendingTxs.length === 0) {
-        // this.logger.info("No more withdrawPendingTransactions to process");
-        return;
-      }
       this.logger.info(`Begin processWithdrawPendingTransactions for ${pendingTxs.length} pending withdraws.`, {
         transactions: pendingTxs.map((tx) => ({
           nonce: tx.nonce,
           imuaTxId: tx.txId,
         })),
       });
+
+      // if length 0 directly return.
+      if (pendingTxs.length === 0) {
+        return;
+      }
+
       // Track processed nonces to avoid duplicate processing
       const processedNonces = new Set<string>();
       // Process transactions based on the contract's current nonce
@@ -822,6 +826,7 @@ export class CrossChainTxSrv {
       throw error;
     }
   }
+
   /**
    * Sends a Bitcoin transaction based on the provided CrossChainTx object.
    * This method handles both principal and reward transactions.
