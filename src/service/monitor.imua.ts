@@ -805,7 +805,7 @@ class MonitorImuaSrv {
       }
     } catch (error) {
       this.logger.error(`Error updating last scanned block to ${currentBlockNumber}:`, {
-        error: error instanceof Error ? { message: error.message, stack: error.stack } : { message: String(error) },
+        error: error instanceof Error ? { message: error.message } : { message: String(error) },
       });
     }
   }

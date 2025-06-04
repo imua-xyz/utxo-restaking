@@ -842,8 +842,8 @@ export class CrossChainTxSrv {
       // Execute the transaction directly
       const broadcastTxId = await this.executeBtcTransaction(tx);
 
-      // Store transaction details
-      await this.storeBtcTransaction(String(tx.nonce), broadcastTxId, "principal");
+      // Update btc transaction details
+      await this.updateBtcTransaction(String(tx.nonce), broadcastTxId, "principal");
 
       this.logger.info(`Finish sendBtcTransaction for withdrawal successfully for nonce ${tx.nonce}.`, {
         btcTxId: broadcastTxId,
@@ -920,31 +920,35 @@ export class CrossChainTxSrv {
   }
 
   /**
-   * Stores a BTC transaction in the database.
+   * Update a BTC transaction in the database.
    * @private
    * @param {string} nonce - The transaction  nonce
    * @param {string} btcTxId - The BTC transaction ID
    * @param {"principal" | "reward"} type - The type of transaction
    */
-  private async storeBtcTransaction(nonce: string, btcTxId: string, type: "principal" | "reward"): Promise<void> {
+  private async updateBtcTransaction(nonce: string, btcTxId: string, type: "principal" | "reward"): Promise<void> {
     try {
-      const sql = `INSERT INTO t_withdraw_btc_txs (nonce, tx_id, type, status) VALUES (?, ?, ?, ?)`;
+      const sql = `INSERT INTO t_withdraw_btc_txs (nonce, tx_id, type, status)
+      VALUES (?, ?, ?, ?)
+      ON DUPLICATE KEY UPDATE
+        tx_id = VALUES(tx_id),
+        status = VALUES(status),
+        type = VALUES(type)`;
       const params = [nonce, btcTxId, type, Status.Processing];
 
       const results = await DBHelper.queryMysql(sql, params);
-
-      this.logger.info(`Finish storeBtcTransaction for withdrawal nonce ${nonce} successfully.`, {
+      const operationType = results.affectedRows === 1 ? "Inserted" : "Updated";
+      this.logger.info(`Finish updateBtcTransaction for withdrawal nonce ${nonce} successfully.`, {
         type,
         btcTxId,
-        info: results.info,
+        info: operationType,
       });
     } catch (error) {
-      this.logger.error("Error in storeBtcTransaction for withdrawal nonce ${nonce} .", {
+      this.logger.error("Error in updateBtcTransaction for withdrawal nonce ${nonce} .", {
         type,
         btcTxId,
         error: {
           message: error instanceof Error ? error.message : String(error),
-          stack: error instanceof Error ? error.stack : undefined,
         },
       });
 
