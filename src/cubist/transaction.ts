@@ -207,7 +207,7 @@ class BitcoinTransactionBuilder {
       // UTXOs are already locked in calculateTransactionParameters
       // No additional locking needed here
 
-      // Create new PSBT instance for this transaction
+      // Create a new PSBT instance for this transaction
       const psbt = new bc.Psbt({ network: this.network });
       this.initializePsbt(psbt);
       // Add inputs to the transaction
@@ -252,7 +252,7 @@ class BitcoinTransactionBuilder {
     const currentFeeRate = await this.getCurrentFeeRate();
     // Use collectAndProcessUtxos with atomic locking
     const { selectedUtxos, totalAmount } = await this.collectAndProcessUtxos(fromAddress, amount, currentFeeRate);
-    // Calculate final fee based on selected UTXOs
+    // Calculate the final fee based on selected UTXOs
     const fee = await estimateFee(selectedUtxos.length, currentFeeRate);
     const change = totalAmount - amount - fee;
     // Final validation
@@ -401,7 +401,7 @@ class BitcoinTransactionBuilder {
    * @returns boolean indicating if UTXO is valid
    */
   private validateUtxo(utxo: Utxo, txDetails: any): boolean {
-    // Check if UTXO value is above dust threshold
+    // Check if UTXO value is above DUST_THRESHOLD
     if (utxo.value < btcConfig.DUST_THRESHOLD) {
       return false;
     }
@@ -485,7 +485,7 @@ class BitcoinTransactionBuilder {
    * Execute a function with retry logic and exponential backoff
    * @param fn Function to execute
    * @param maxRetries Maximum number of retry attempts
-   * @returns Promise resolving to function result
+   * @returns Promise resolving to a function result
    */
   private async executeWithRetry<T>(fn: () => Promise<T>, maxRetries: number = 3): Promise<T> {
     for (let attempt = 1; attempt <= maxRetries; attempt++) {

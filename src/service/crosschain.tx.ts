@@ -416,7 +416,7 @@ export class CrossChainTxSrv {
       try {
         const currentContractNonce = await this.getOutboundNonce(ClientChain.BTC);
         const txNonce = BigInt(tx.nonce);
-        // If current contract nonce is equal to transaction nonce, PegOut request has already been processed
+        // If currentContractNonce is equal to transaction nonce, PegOut request has already been processed
         if (txNonce <= BigInt(currentContractNonce)) {
           pegOutRequestProcessedByContract = true;
           this.logger.info(
