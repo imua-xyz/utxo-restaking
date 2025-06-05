@@ -25,3 +25,7 @@ GET {{host}}/tx/{{getUtxoList.response.body.$[2].txid}}
 Content-Type: {{contentType}}
 
 ###
+
+### Get feerate
+GET {{host}}/fee-estimates
+Content-Type: {{contentType}}

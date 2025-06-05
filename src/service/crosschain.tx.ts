@@ -359,7 +359,7 @@ export class CrossChainTxSrv {
           this.logger.info(`Next withdrawal nonce to be processed: ${currentExpectedNonce}`);
           // Find matching transaction for current expected nonce
           const txToProcess = pendingTxs.find(
-            (tx) => BigInt(tx.nonce) === currentExpectedNonce && !processedNonces.has(tx.nonce.toString()),
+            (tx) => BigInt(tx.nonce) <= currentExpectedNonce && !processedNonces.has(tx.nonce.toString()),
           );
           // If no matching transaction found, we're done processing
           if (!txToProcess) {
@@ -589,21 +589,23 @@ export class CrossChainTxSrv {
 
   /**
    * Retrieves all pending withdrawal transactions from the vault address in the database.
+   * Includes records where either IMUA or BTC transaction status is pending.
    * @private
    * @returns {Promise<CrossChainTx[]>} Array of pending withdraw transactions from the vault
    */
   private async getWithdrawPendingTransactions(): Promise<CrossChainTx[]> {
     try {
-      // SQL query to select pending transactions sent from the vault address
+      // SQL query to select IMUA transactions where either IMUA or BTC status is pending
       const sql = `
-      SELECT *
-      FROM t_withdraw_imua_txs
-      WHERE status = ?
-      AND from_address = ?
-      ORDER BY nonce ASC
+      SELECT imua.*
+      FROM t_withdraw_imua_txs imua
+      LEFT JOIN t_withdraw_btc_txs btc ON imua.nonce = btc.nonce
+      WHERE imua.from_address = ?
+      AND (imua.status = ? OR btc.status = ?)
+      ORDER BY imua.nonce ASC
     `;
 
-      const params = [Status.Pending, btcConfig.VAULT_ADDRESS];
+      const params = [btcConfig.VAULT_ADDRESS, Status.Pending, Status.Pending];
       const rows = await DBHelper.queryMysql(sql, params);
       return this.mapDbRowsToWithdrawTx(rows);
     } catch (error) {

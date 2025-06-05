@@ -39,6 +39,14 @@ interface ConfirmedBTCTransaction extends BTCTransaction {
 const MAX_RETRIES = 3;
 const RETRY_DELAY = 1000; // 1 second
 
+// Global superagent configuration
+const apiAgent = superagent
+  .agent()
+  .set("Accept", "application/json")
+  .set("Accept-Encoding", "gzip, deflate")
+  .set("User-Agent", "Mozilla/5.0 (compatible; Bitcoin-Fee-Client/1.0)")
+  .set("Connection", "close");
+
 /**
  * Posts a transaction to the specified base URL.
  *
@@ -57,7 +65,7 @@ const RETRY_DELAY = 1000; // 1 second
  */
 export async function postTransaction(baseUrl: string, tx: string): Promise<string> {
   try {
-    const resp = await superagent.post(`${baseUrl}/tx`).send(tx);
+    const resp = await apiAgent.post(`${baseUrl}/tx`).send(tx);
     return resp.text.toString();
   } catch (error) {
     let errorMessage: string;
@@ -109,7 +117,7 @@ export async function postTransaction(baseUrl: string, tx: string): Promise<stri
  */
 export async function getAddressInfo(address: string, baseUrl: string): Promise<any> {
   try {
-    const resp = await superagent.get(`${baseUrl}/address/${address}`);
+    const resp = await apiAgent.get(`${baseUrl}/address/${address}`);
     return resp.body;
   } catch (error) {
     console.error(`Error fetching address info for ${address}:`, error);
@@ -126,7 +134,7 @@ export async function getAddressInfo(address: string, baseUrl: string): Promise<
  */
 export async function getScripthashInfo(scripthash: string, baseUrl: string): Promise<any> {
   try {
-    const resp = await superagent.get(`${baseUrl}/scripthash/${scripthash}`);
+    const resp = await apiAgent.get(`${baseUrl}/scripthash/${scripthash}`);
     return resp.body;
   } catch (error) {
     console.error(`Error fetching scripthash info for ${scripthash}:`, error);
@@ -143,7 +151,7 @@ export async function getScripthashInfo(scripthash: string, baseUrl: string): Pr
  */
 export async function getAddressTxs(address: string, baseUrl: string): Promise<any[]> {
   return retryOperation(async () => {
-    const resp = await superagent.get(`${baseUrl}/address/${address}/txs`).timeout({
+    const resp = await apiAgent.get(`${baseUrl}/address/${address}/txs`).timeout({
       response: 5000, // Wait 5 seconds for the server to start sending
       deadline: 60000, // Allow 1 minute for the file to finish loading
     });
@@ -161,7 +169,7 @@ export async function getAddressTxs(address: string, baseUrl: string): Promise<a
  */
 export async function getScripthashTxs(scripthash: string, baseUrl: string): Promise<any[]> {
   try {
-    const resp = await superagent.get(`${baseUrl}/scripthash/${scripthash}/txs`);
+    const resp = await apiAgent.get(`${baseUrl}/scripthash/${scripthash}/txs`);
     return resp.body;
   } catch (error) {
     console.error(`Error fetching transactions for scripthash ${scripthash}:`, error);
@@ -184,7 +192,7 @@ export async function getAddressTxHistory(address: string, baseUrl: string, last
     : `${baseUrl}/address/${address}/txs/chain`;
 
   try {
-    const response = await superagent.get(endpoint);
+    const response = await apiAgent.get(endpoint);
     return response.body;
   } catch (error) {
     console.error(`Error fetching transaction history for address ${address}:`, error);
@@ -201,7 +209,7 @@ export async function getAddressTxHistory(address: string, baseUrl: string, last
  */
 export async function getBlockHeight(baseUrl: string): Promise<number> {
   try {
-    const response = await superagent.get(`${baseUrl}/blocks/tip/height`);
+    const response = await apiAgent.get(`${baseUrl}/blocks/tip/height`);
     return parseInt(response.text);
   } catch (error) {
     console.error("Error fetching block height:", error);
@@ -219,7 +227,7 @@ export async function getBlockHeight(baseUrl: string): Promise<number> {
  */
 export async function getAddressMempoolTxs(address: string, baseUrl: string): Promise<MempoolTx[]> {
   try {
-    const resp = await superagent.get(`${baseUrl}/address/${address}/txs/mempool`);
+    const resp = await apiAgent.get(`${baseUrl}/address/${address}/txs/mempool`);
     return resp.body;
   } catch (error) {
     console.error(`Error fetching mempool transactions for address ${address}:`, error);
@@ -237,7 +245,7 @@ export async function getAddressMempoolTxs(address: string, baseUrl: string): Pr
  */
 export async function getScripthashMempoolTxs(scripthash: string, baseUrl: string): Promise<MempoolTx[]> {
   try {
-    const resp = await superagent.get(`${baseUrl}/scripthash/${scripthash}/txs/mempool`);
+    const resp = await apiAgent.get(`${baseUrl}/scripthash/${scripthash}/txs/mempool`);
     return resp.body;
   } catch (error) {
     console.error(`Error fetching mempool transactions for scripthash ${scripthash}:`, error);
@@ -249,13 +257,13 @@ export async function getScripthashMempoolTxs(scripthash: string, baseUrl: strin
  * Fetches the current fee rate.
  *
  * @param {string} baseUrl - The base URL of the API endpoint.
- * @param {string} [confirmationBlock="12"] - The number of blocks for confirmation.
+ * @param {string} [confirmationBlock="6"] - The number of blocks for confirmation.
  * @returns {Promise<number>} A promise that resolves with the current fee rate.
  * @throws {Error} If fetching fee rate fails.
  */
-export async function getFeeRate(baseUrl: string, confirmationBlock: string = "12"): Promise<number> {
+export async function getFeeRate(baseUrl: string, confirmationBlock: string = "6"): Promise<number> {
   try {
-    const resp = await superagent.get(`${baseUrl}/fee-estimates`);
+    const resp = await apiAgent.get(`${baseUrl}/fee-estimates`);
     return parseFloat(resp.body[confirmationBlock] ?? "1");
   } catch (error) {
     console.error("Error fetching fee rate:", error);
@@ -274,7 +282,7 @@ export async function getFeeRate(baseUrl: string, confirmationBlock: string = "1
 export async function getUtxos(addr: string, baseUrl: string): Promise<Utxo[]> {
   const result: Utxo[] = [];
   try {
-    const resp = await superagent.get(`${baseUrl}/address/${addr}/utxo`);
+    const resp = await apiAgent.get(`${baseUrl}/address/${addr}/utxo`);
     for (const utxo of resp.body) {
       console.log("utxo", utxo);
       if (utxo.status?.confirmed) {
@@ -305,7 +313,7 @@ export async function getUtxos(addr: string, baseUrl: string): Promise<Utxo[]> {
 export async function getScripthashUtxos(scripthash: string, baseUrl: string): Promise<Utxo[]> {
   const result: Utxo[] = [];
   try {
-    const resp = await superagent.get(`${baseUrl}/scripthash/${scripthash}/utxo`);
+    const resp = await apiAgent.get(`${baseUrl}/scripthash/${scripthash}/utxo`);
     for (const utxo of resp.body) {
       console.log("utxo", utxo);
       if (utxo.status?.confirmed) {
@@ -338,7 +346,7 @@ export async function getTransactionDetails(txid: string, baseUrl: string): Prom
 
   while (retries < MAX_RETRIES) {
     try {
-      const resp = await superagent.get(`${baseUrl}/tx/${txid}`).timeout({
+      const resp = await apiAgent.get(`${baseUrl}/tx/${txid}`).timeout({
         response: 5000, // Wait 5 seconds for the server to start sending
         deadline: 60000, // Allow 1 minute for the file to finish loading
       });
@@ -367,7 +375,7 @@ export async function getTransactionDetails(txid: string, baseUrl: string): Prom
  */
 export async function getTxIndexInBlock(txid: string, baseUrl: string): Promise<number> {
   try {
-    const resp = await superagent.get(`${baseUrl}/tx/${txid}/merkle-proof`);
+    const resp = await apiAgent.get(`${baseUrl}/tx/${txid}/merkle-proof`);
     return resp.body.pos;
   } catch (error) {
     console.error(`Error getting tx index for ${txid}:`, error);
@@ -430,7 +438,7 @@ export async function getTransactionStatus(txid: string, baseUrl: string): Promi
 
   while (retries < MAX_RETRIES) {
     try {
-      const resp = await superagent.get(`${baseUrl}/tx/${txid}/status`).timeout({
+      const resp = await apiAgent.get(`${baseUrl}/tx/${txid}/status`).timeout({
         response: 5000, // Wait 5 seconds for the server to start sending
         deadline: 60000, // Allow 1 minute for the file to finish loading
       });
@@ -460,7 +468,7 @@ export async function getTransactionStatus(txid: string, baseUrl: string): Promi
  */
 export async function getTxProof(txid: string, baseUrl: string): Promise<any> {
   try {
-    const resp = await superagent.get(`${baseUrl}/tx/${txid}/proof`);
+    const resp = await apiAgent.get(`${baseUrl}/tx/${txid}/proof`);
     return resp.body;
   } catch (error) {
     console.error(`Error fetching proof for transaction ${txid}:`, error);
@@ -478,7 +486,7 @@ export async function getTxProof(txid: string, baseUrl: string): Promise<any> {
  */
 export async function getBlockHeader(blockHash: string, baseUrl: string): Promise<any> {
   try {
-    const resp = await superagent.get(`${baseUrl}/block/${blockHash}/header`);
+    const resp = await apiAgent.get(`${baseUrl}/block/${blockHash}/header`);
     return resp.body;
   } catch (error) {
     console.error(`Error fetching block header for block ${blockHash}:`, error);
@@ -503,7 +511,7 @@ export async function submitToCrossChainBridge(
   imuaAddress: string,
 ): Promise<void> {
   try {
-    const resp = await superagent
+    const resp = await apiAgent
       .post("https://crosschainbridge.example.com/submit")
       .send({ tx, proof, opReturn, imuaAddress });
     console.log("Submitted to cross-chain bridge:", resp.body);
@@ -537,7 +545,7 @@ export async function getNewerConfirmedTxs(
         : `${baseUrl}/address/${address}/txs`;
 
       const txs = await retryOperation(async () => {
-        const resp = await superagent.get(url).timeout({ response: 5000, deadline: 60000 });
+        const resp = await apiAgent.get(url).timeout({ response: 5000, deadline: 60000 });
         return resp.body as BTCTransaction[];
       });
 
@@ -557,7 +565,7 @@ export async function getNewerConfirmedTxs(
 
   // First get target tx's block height and index
   const targetTx = await retryOperation(async () => {
-    const resp = await superagent.get(`${baseUrl}/tx/${targetTxId}`).timeout({ response: 5000, deadline: 60000 });
+    const resp = await apiAgent.get(`${baseUrl}/tx/${targetTxId}`).timeout({ response: 5000, deadline: 60000 });
     return resp.body;
   });
   const targetBlockHeight = targetTx.status.block_height;
@@ -570,7 +578,7 @@ export async function getNewerConfirmedTxs(
       : `${baseUrl}/address/${address}/txs`;
 
     const txs = await retryOperation(async () => {
-      const resp = await superagent.get(url).timeout({ response: 5000, deadline: 60000 });
+      const resp = await apiAgent.get(url).timeout({ response: 5000, deadline: 60000 });
       return resp.body as BTCTransaction[];
     });
 

@@ -201,13 +201,8 @@ class BitcoinTransactionBuilder {
       this.validateAmount(amount, dustThreshold);
 
       // Calculate transaction parameters with atomic UTXO locking
-      const { fee, change, selectedUtxos: utxos } = await this.calculateTransactionParameters(params);
-      selectedUtxos = utxos;
+      const { fee, change, selectedUtxos } = await this.calculateTransactionParameters(params);
 
-      // UTXOs are already locked in calculateTransactionParameters
-      // No additional locking needed here
-
-      // Create a new PSBT instance for this transaction
       const psbt = new bc.Psbt({ network: this.network });
       this.initializePsbt(psbt);
       // Add inputs to the transaction
@@ -251,7 +246,12 @@ class BitcoinTransactionBuilder {
     const { fromAddress, toAddress, amount } = params;
     const currentFeeRate = await this.getCurrentFeeRate();
     // Use collectAndProcessUtxos with atomic locking
-    const { selectedUtxos, totalAmount } = await this.collectAndProcessUtxos(fromAddress,toAddress, amount, currentFeeRate);
+    const { selectedUtxos, totalAmount } = await this.collectAndProcessUtxos(
+      fromAddress,
+      toAddress,
+      amount,
+      currentFeeRate,
+    );
     // Calculate the final fee based on selected UTXOs
     const fee = await estimateFee(selectedUtxos.length, currentFeeRate);
     const change = totalAmount - amount - fee;
