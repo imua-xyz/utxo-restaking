@@ -248,10 +248,10 @@ class BitcoinTransactionBuilder {
    * @returns Promise resolving to transaction calculation details
    */
   private async calculateTransactionParameters(params: TransactionParams): Promise<TransactionCalculation> {
-    const { fromAddress, amount } = params;
+    const { fromAddress, toAddress, amount } = params;
     const currentFeeRate = await this.getCurrentFeeRate();
     // Use collectAndProcessUtxos with atomic locking
-    const { selectedUtxos, totalAmount } = await this.collectAndProcessUtxos(fromAddress, amount, currentFeeRate);
+    const { selectedUtxos, totalAmount } = await this.collectAndProcessUtxos(fromAddress,toAddress, amount, currentFeeRate);
     // Calculate the final fee based on selected UTXOs
     const fee = await estimateFee(selectedUtxos.length, currentFeeRate);
     const change = totalAmount - amount - fee;
@@ -271,18 +271,24 @@ class BitcoinTransactionBuilder {
   /**
    * Collect and process UTXOs with atomic locking
    * @param fromAddress Source address
+   * @param toAddress Target address
    * @param amount Target amount to send
    * @param feeRate Current fee rate
    * @returns Promise resolving to processed UTXO results
    */
-  private async collectAndProcessUtxos(fromAddress: string, amount: number, feeRate: number): Promise<ProcessedUtxos> {
+  private async collectAndProcessUtxos(
+    fromAddress: string,
+    toAddress: string,
+    amount: number,
+    feeRate: number,
+  ): Promise<ProcessedUtxos> {
     // Get available UTXOs
     const utxos = await getUtxos(fromAddress, this.baseUrl);
-    const filteredUtxos = await this.filterUtxosEfficiently(utxos);
-
+    const filteredUtxos = await this.filterUtxosEfficiently(fromAddress, toAddress, utxos);
     if (filteredUtxos.length === 0) {
       throw new Error("No available UTXOs found");
     }
+
     // Use selectAndLockOptimalUtxos for atomic selection and locking
     return await this.selectAndLockOptimalUtxos(filteredUtxos, amount, feeRate);
   }
@@ -364,18 +370,16 @@ class BitcoinTransactionBuilder {
     if (amount < dustThreshold) {
       throw new Error(`Amount ${amount} is below dust threshold ${dustThreshold}`);
     }
-    if (amount <= 0) {
-      throw new Error(`Invalid amount: ${amount}`);
-    }
   }
 
   /**
-
    * Efficiently filter UTXOs using parallel processing
+   * @param fromAddress Source address to filter UTXOs
+   * @param toAddress Target address to filter UTXOs
    * @param utxos Array of UTXOs to filter
    * @returns Promise resolving to filtered UTXOs
    */
-  private async filterUtxosEfficiently(utxos: Utxo[]): Promise<Utxo[]> {
+  private async filterUtxosEfficiently(fromAddress: string, toAddress: string, utxos: Utxo[]): Promise<Utxo[]> {
     const utxoPromises = utxos.map(async (utxo) => {
       // Skip locked UTXOs
       if (UtxoManager.isLocked(utxo.txid, utxo.vout)) {
@@ -383,7 +387,7 @@ class BitcoinTransactionBuilder {
       }
       try {
         const txDetails = await this.getTransactionWithCache(utxo.txid);
-        return this.validateUtxo(utxo, txDetails) ? utxo : null;
+        return this.validateUtxo(toAddress, fromAddress, utxo, txDetails) ? utxo : null;
       } catch (error) {
         logger.warn(`Failed to validate UTXO ${utxo.txid}:${utxo.vout}:`, error);
         return null;
@@ -395,33 +399,33 @@ class BitcoinTransactionBuilder {
   }
 
   /**
-   * Enhanced UTXO validation with comprehensive checks
+   * UTXO validation - only validates true cases
+   * @param userAddress The user's deposit address
+   * @param vaultAddress The vault address
    * @param utxo UTXO to validate
-   * @param txDetails Transaction details
-   * @returns boolean indicating if UTXO is valid
+   * @param txDetails Transaction details from blockchain API
+   * @returns boolean indicating if UTXO is valid for processing
    */
-  private validateUtxo(utxo: Utxo, txDetails: any): boolean {
-    // Check if UTXO value is above DUST_THRESHOLD
-    if (utxo.value < btcConfig.DUST_THRESHOLD) {
+  private validateUtxo(userAddress: string, vaultAddress: string, utxo: Utxo, txDetails: any): boolean {
+    try {
+      // Case 1: Direct deposit from user
+      if (txDetails.vin?.some((input: any) => input.prevout?.scriptpubkey_address === userAddress)) {
+        return true;
+      }
+
+      // Case 2: Vault change transaction (from vault + has output to user)
+      if (
+        txDetails.vin?.some((input: any) => input.prevout?.scriptpubkey_address === vaultAddress) &&
+        txDetails.vout?.some((output: any) => output.scriptpubkey_address === userAddress)
+      ) {
+        return true;
+      }
+
+      return false;
+    } catch {
+      logger.error(`Error in validateUtxo for ${utxo.txid}:${utxo.vout}`);
       return false;
     }
-    // Check if transaction details exist
-    if (!txDetails) {
-      return false;
-    }
-    // Check confirmation count (if available)
-    if (txDetails.confirmations !== undefined && txDetails.confirmations < 1) {
-      return false;
-    }
-    // Validate output index exists
-    if (!txDetails.vout || !txDetails.vout[utxo.vout]) {
-      return false;
-    }
-    // Validate output value matches (if available in details)
-    if (txDetails.vout[utxo.vout].value !== undefined && txDetails.vout[utxo.vout].value * 100000000 !== utxo.value) {
-      return false;
-    }
-    return true;
   }
 
   /**
