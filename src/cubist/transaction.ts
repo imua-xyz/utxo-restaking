@@ -480,7 +480,7 @@ class BitcoinTransactionBuilder {
 
     // Broadcast transaction
     const txid = await postTransaction(this.baseUrl, signedTx);
-    logger.log(`broadcast btc transaction  successful. txid: ${txid}`);
+    logger.info(`broadcast btc transaction  successful. txid: ${txid}`);
 
     return txid;
   }

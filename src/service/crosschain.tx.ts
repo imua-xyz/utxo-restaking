@@ -432,6 +432,7 @@ export class CrossChainTxSrv {
 
         // Send BTC transaction
         await this.sendBtcTransaction(tx);
+        break;
       } catch (error) {
         attempts++;
         // Check if this is a permanent error that retrying won't resolve
