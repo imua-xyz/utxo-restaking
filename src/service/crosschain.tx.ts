@@ -461,29 +461,6 @@ export class CrossChainTxSrv {
   }
 
   /**
-   * Get withdrawal transaction status by nonce
-   * @param nonce Transaction nonce
-   * @param chain Chain type ("btc" | "imua")
-   * @returns Promise<Status | null> Returns transaction status or null
-   */
-  private async getWithdrawTxStatusByNonce(nonce: string, chain: "btc" | "imua"): Promise<Status | null> {
-    try {
-      const sql = `SELECT status FROM t_withdraw_${chain}_txs WHERE nonce = ?`;
-      const params = [nonce];
-
-      const results = await DBHelper.queryMysql(sql, params);
-      if (results.length > 0) {
-        return results[0].status;
-      }
-      return null;
-    } catch (error) {
-      this.logger.warn(`Error getting ${chain} withdrawal transaction status for nonce=${nonce}:`, {
-        error: error instanceof Error ? error.message : String(error),
-      });
-      return null;
-    }
-  }
-  /**
    * Sends a Bitcoin transaction based on the provided CrossChainTx object.
    * This method handles both principal and reward transactions.
    * Sends BTC transaction with pre-calculation validation
