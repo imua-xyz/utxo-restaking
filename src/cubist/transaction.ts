@@ -339,9 +339,15 @@ class BitcoinTransactionBuilder {
         totalAmount += utxo.value;
 
         const estimatedFee = await estimateFee(selectedUtxos.length, feeRate);
-        const remainingAmount = totalAmount - targetAmount - estimatedFee;
+        const neededAmount = targetAmount + estimatedFee;
+        const remainingAmount = totalAmount - neededAmount;
 
         if (remainingAmount >= 0) {
+          logger.info(
+            `Transfer targetAmount: ${targetAmount}, totalAmount: ${totalAmount}, remainingAmount: ${remainingAmount}.
+            Estimated fee for ${selectedUtxos.length} UTXOs: ${estimatedFee},
+          `,
+          );
           // Success - we have enough funds
           return {
             selectedUtxos,
@@ -351,7 +357,8 @@ class BitcoinTransactionBuilder {
       }
       // If we reach here, insufficient funds
       throw new Error(
-        `Insufficient funds! Available: ${totalAmount}, needed: ${targetAmount + (await estimateFee(selectedUtxos.length, feeRate))}`,
+        `Insufficient funds! Available: ${totalAmount}, Estimated fee for ${selectedUtxos.length} and feeRate: ${feeRate}.
+        needed: ${targetAmount + (await estimateFee(selectedUtxos.length, feeRate))}`,
       );
     } catch (error) {
       // Rollback: unlock all locked UTXOs on failure
