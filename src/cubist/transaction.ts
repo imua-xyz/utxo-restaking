@@ -24,7 +24,8 @@ bc.initEccLib(ecc);
 interface TransactionParams {
   fromAddress: string;
   toAddress: string;
-  amount: number;
+  amount: number; //required amount to send
+  actualAmount: number; // actual amount to send
   dustThreshold: number;
 }
 
@@ -43,7 +44,7 @@ interface TransactionCalculation {
   fee: number;
   change: number;
   selectedUtxos: Utxo[];
-  totalAmount: number;
+  actualAmount: number;
 }
 /**
  * UTXO Manager for preventing double spending
@@ -195,13 +196,14 @@ class BitcoinTransactionBuilder {
   async buildTransaction(params: TransactionParams): Promise<string> {
     const { fromAddress, toAddress, amount, dustThreshold } = params;
     let selectedUtxos: Utxo[] = [];
+    let actualAmount = amount;
 
     try {
       // Validate the transaction amount
       this.validateAmount(amount, dustThreshold);
 
       // Calculate transaction parameters with atomic UTXO locking
-      const { fee, change, selectedUtxos } = await this.calculateTransactionParameters(params);
+      const { fee, change, selectedUtxos, actualAmount } = await this.calculateTransactionParameters(params);
 
       const psbt = new bc.Psbt({ network: this.network });
       this.initializePsbt(psbt);
@@ -213,7 +215,7 @@ class BitcoinTransactionBuilder {
       // Add recipient output
       psbt.addOutput({
         address: toAddress,
-        value: amount,
+        value: actualAmount,
       });
 
       // Add change output if above dust threshold
@@ -243,7 +245,7 @@ class BitcoinTransactionBuilder {
    * @returns Promise resolving to transaction calculation details
    */
   private async calculateTransactionParameters(params: TransactionParams): Promise<TransactionCalculation> {
-    const { fromAddress, toAddress, amount } = params;
+    const { fromAddress, toAddress, amount, dustThreshold } = params;
     const currentFeeRate = await this.getCurrentFeeRate();
     // Use collectAndProcessUtxos with atomic locking
     const { selectedUtxos, totalAmount } = await this.collectAndProcessUtxos(
@@ -252,20 +254,31 @@ class BitcoinTransactionBuilder {
       amount,
       currentFeeRate,
     );
+
     // Calculate the final fee based on selected UTXOs
     const fee = await estimateFee(selectedUtxos.length, currentFeeRate);
-    const change = totalAmount - amount - fee;
-    // Final validation
+
+    //initialize actualAmount to the requested amount.
+    let actualAmount = amount;
+    const availableForTransfer = totalAmount - fee;
+    if (amount > availableForTransfer) {
+      actualAmount = availableForTransfer;
+      if (actualAmount < dustThreshold) {
+        UtxoManager.unlockUtxos(selectedUtxos);
+        throw new Error(`Insufficient funds! After deducting fee (${fee}), remaining amount (${actualAmount}) is below dust threshold (${dustThreshold})`);
+      }
+    }
+    const change = totalAmount - actualAmount - fee;
     if (change < 0) {
       // Unlock UTXOs before throwing error
       UtxoManager.unlockUtxos(selectedUtxos);
-      throw new Error(`Insufficient funds! Available: ${totalAmount}, needed: ${amount + fee}`);
+      throw new Error(`Calculation error! Total: ${totalAmount}, Actual: ${actualAmount}, Fee: ${fee}, Change: ${change}`);
     }
     return {
       fee,
       change,
       selectedUtxos,
-      totalAmount,
+      actualAmount,
     };
   }
   /**
@@ -534,6 +547,7 @@ export async function execBtcPrincipalTransaction(tx: CrossChainTx): Promise<str
         fromAddress,
         toAddress: tx.toAddress || transferConfig.TO_ADDRESS,
         amount: Number(tx.amount),
+        actualAmount:Number(tx.amount),
         dustThreshold: btcConfig.DUST_THRESHOLD,
       });
     } finally {
@@ -558,6 +572,7 @@ export async function execBtcRewardTransaction(tx: CrossChainTx): Promise<string
         fromAddress,
         toAddress: tx.toAddress || transferConfig.TO_ADDRESS,
         amount: Number(tx.amount),
+        actualAmount:Number(tx.amount),
         dustThreshold: btcConfig.DUST_THRESHOLD,
       });
     } finally {
