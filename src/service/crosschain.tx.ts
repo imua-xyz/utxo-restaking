@@ -956,7 +956,7 @@ export class CrossChainTxSrv {
       const params = [receipt.hash, nonce, receipt.blockNumber, status, data];
 
       const results = await DBHelper.queryMysql(sql, params);
-      this.logger.log("Finish storeImuaTransaction for deposit successfully.", results.info);
+      this.logger.info("Finish storeImuaTransaction for deposit successfully.", results.info);
     } catch (error) {
       this.logger.error("Error in storeImuaTransaction for deposit.", {
         txId,
