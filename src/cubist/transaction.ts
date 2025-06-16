@@ -140,6 +140,99 @@ class TransactionQueue {
 }
 
 /**
+ * UTXO Manager for preventing double spending
+ * Manages locked UTXOs to avoid conflicts between concurrent transactions
+ */
+class UtxoManager {
+  private static lockedUtxos: Set<string> = new Set();
+  private static lockTimeouts: Map<string, NodeJS.Timeout> = new Map();
+  private static readonly LOCK_TIMEOUT = 300000; // 5 minutes
+  /**
+   * Lock a UTXO to prevent double spending
+   * @param txid Transaction ID of the UTXO
+   * @param vout Output index of the UTXO
+   * @returns true if successfully locked, false if already locked
+   */
+  static lockUtxo(txid: string, vout: number): boolean {
+    const key = `${txid}:${vout}`;
+    if (this.lockedUtxos.has(key)) {
+      return false; // UTXO already locked
+    }
+    this.lockedUtxos.add(key);
+    // Set auto-unlock timeout to prevent permanent locks
+    const timeout = setTimeout(() => {
+      this.unlockUtxo(txid, vout);
+    }, this.LOCK_TIMEOUT);
+    this.lockTimeouts.set(key, timeout);
+    return true;
+  }
+  /**
+   * Unlock a UTXO
+   * @param txid Transaction ID of the UTXO
+   * @param vout Output index of the UTXO
+   */
+  static unlockUtxo(txid: string, vout: number): void {
+    const key = `${txid}:${vout}`;
+    this.lockedUtxos.delete(key);
+    const timeout = this.lockTimeouts.get(key);
+    if (timeout) {
+      clearTimeout(timeout);
+      this.lockTimeouts.delete(key);
+    }
+  }
+  /**
+   * Check if a UTXO is locked
+   * @param txid Transaction ID of the UTXO
+   * @param vout Output index of the UTXO
+   * @returns true if locked, false otherwise
+   */
+  static isLocked(txid: string, vout: number): boolean {
+    const key = `${txid}:${vout}`;
+    return this.lockedUtxos.has(key);
+  }
+  /**
+   * Unlock multiple UTXOs
+   * @param utxos Array of UTXOs to unlock
+   */
+  static unlockUtxos(utxos: Utxo[]): void {
+    utxos.forEach((utxo) => {
+      this.unlockUtxo(utxo.txid, utxo.vout);
+    });
+  }
+}
+
+/**
+ * Enhanced Transaction Queue with proper error handling
+ * Ensures transactions are processed sequentially to avoid conflicts
+ */
+class TransactionQueue {
+  private static queue: Promise<void> = Promise.resolve();
+
+  /**
+   * Execute a function in the transaction queue with proper error handling
+   * @param fn Function to execute
+   * @returns Promise resolving to the function result
+   */
+  static async execute<T>(fn: () => Promise<T>): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      this.queue = this.queue
+        .then(async () => {
+          try {
+            const result = await fn();
+            resolve(result);
+          } catch (error) {
+            reject(error);
+          }
+        })
+        .catch((error) => {
+          // Log queue errors but don't propagate to next item
+          logger.error("Transaction queue error:", error);
+        });
+    });
+  }
+}
+
+/**
  * Bitcoin Transaction Builder class
  * Handles the construction, signing, and broadcasting of Bitcoin transactions
  * Each instance creates isolated transactions without state pollution
@@ -204,6 +297,7 @@ class BitcoinTransactionBuilder {
 
       // Calculate transaction parameters with atomic UTXO locking
       const { fee, change, selectedUtxos, actualAmount } = await this.calculateTransactionParameters(params);
+
 
       const psbt = new bc.Psbt({ network: this.network });
       this.initializePsbt(psbt);
@@ -573,6 +667,7 @@ export async function execBtcRewardTransaction(tx: CrossChainTx): Promise<string
         toAddress: tx.toAddress || transferConfig.TO_ADDRESS,
         amount: Number(tx.amount),
         actualAmount:Number(tx.amount),
+
         dustThreshold: btcConfig.DUST_THRESHOLD,
       });
     } finally {
