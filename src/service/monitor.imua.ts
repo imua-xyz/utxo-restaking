@@ -468,15 +468,6 @@ class MonitorImuaSrv {
     try {
       // Update the peg-out request status to "processing" in the database
       await this.updatePegOutStatus(eventData.requestId!, Status.Processing);
-      // Insert a new record in the peg_out_processing table
-      // await this.insertPegOutProcessingRecord(
-      //   eventData.withdrawType!,
-      //   eventData.clientChainId,
-      //   eventData.requestId!,
-      //   eventData.withdrawerImAddr!,
-      //   eventData.withdrawerClientChainAddr!,
-      //   eventData.amount!,
-      // );
       this.logger.info("Peg-out processing status updated successfully", {
         requestId: eventData.requestId,
         withdrawerClientChainAddr: eventData.withdrawerClientChainAddr,
@@ -814,7 +805,7 @@ class MonitorImuaSrv {
       }
     } catch (error) {
       this.logger.error(`Error updating last scanned block to ${currentBlockNumber}:`, {
-        error: error instanceof Error ? { message: error.message, stack: error.stack } : { message: String(error) },
+        error: error instanceof Error ? { message: error.message } : { message: String(error) },
       });
     }
   }
@@ -845,8 +836,8 @@ class MonitorImuaSrv {
    */
   private async insertWithdrawalTxs(eventData: EventData, type: "principal" | "reward", status: Status): Promise<void> {
     try {
-      // Insert transaction record with provided status
-      const insertResult = await DBHelper.queryMysql(
+      // First insertion: t_withdraw_imua_txs table
+      const insertImuaResult = await DBHelper.queryMysql(
         "INSERT INTO t_withdraw_imua_txs (nonce, tx_id, from_chain, to_chain, from_address, to_address, amount, fee, tx_time, type, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         [
           eventData.requestId,
@@ -856,30 +847,38 @@ class MonitorImuaSrv {
           btcConfig.VAULT_ADDRESS,
           eventData.withdrawerClientChainAddr,
           eventData.amount,
-          0,
-          new Date(Number(eventData.txTime) * 1000),
+          0, // Fixed fee value
+          new Date(Number(eventData.txTime) * 1000), // Convert timestamp to milliseconds
           type,
           status,
         ],
       );
 
-      // Log successful insertion
-      this.logger.info(`Successfully inserted ${type} withdrawal transaction`, {
+      // Second insertion: t_withdraw_btc_txs table
+      const btcStatus = status === Status.Success ? Status.Processing : status;
+      const insertBtcResult = await DBHelper.queryMysql(
+        "INSERT INTO t_withdraw_btc_txs (nonce, status, type) VALUES (?, ?, ?)",
+        [
+          eventData.requestId, // Same nonce value as IMUA table
+          btcStatus,
+          type,
+        ],
+      );
+
+      // Unified logging for both operations
+      this.logger.info(`Successfully inserted both withdrawal records`, {
         requestId: eventData.requestId,
-        txId: eventData.txId,
-        type: type,
-        status: status,
-        insertId: insertResult.insertId,
-        affectedRows: insertResult.affectedRows,
+        insertImuaResult: insertBtcResult.affectedRows,
+        insertBtcResult: insertBtcResult.affectedRows,
       });
-    } catch (error) {
-      // Log error if insertion fails
-      this.logger.error(`Error inserting ${type} withdrawal transaction`, {
+    } catch (error: any) {
+      // Identify which table caused the failure
+      const errorTarget = error.sql?.includes("t_withdraw_imua_txs") ? "IMUA table" : "BTC table";
+
+      // Detailed error logging
+      this.logger.error(`Partial insertion failure in ${errorTarget}`, {
         requestId: eventData.requestId,
-        txId: eventData.txId,
-        type: type,
-        status: status,
-        error: error,
+        error: error.message, // Error description
       });
     }
   }

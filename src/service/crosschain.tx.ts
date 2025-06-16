@@ -23,7 +23,7 @@ export class CrossChainTxSrv {
   private signatureImuaSrv: SignatureImuaSrv;
   private timer: NodeJS.Timeout | null = null;
   private isMonitoringActive = true;
-
+  private isProcessing = false;
   /**
    * Creates an instance of CrossChainTxSrv.
    * @param {number} timeoutSecond - Timeout in seconds for the processing
@@ -87,6 +87,13 @@ export class CrossChainTxSrv {
    * @private
    */
   private async runMonitoring(): Promise<void> {
+    if (this.isProcessing) {
+      this.logger.warn("Previous monitoring cycle still running, skipping...");
+      return;
+    }
+
+    this.isProcessing = true;
+
     try {
       if (!this.timer) {
         this.logger.info("🔄 CrossChainTxSrv runMonitoring loop active - watching for transactions");
@@ -152,6 +159,8 @@ export class CrossChainTxSrv {
       this.logger.error("Unexpected error during processing:", { error: ex });
       // Schedule the next run with an error interval
       setTimeout(this.runMonitoring.bind(this), this.errInterval);
+    } finally {
+      this.isProcessing = false;
     }
   }
 
@@ -220,16 +229,18 @@ export class CrossChainTxSrv {
     try {
       // Get all pending transactions for processing
       const pendingTxs = await this.getDepositPendingTransactions();
-      if (pendingTxs.length === 0) {
-        // this.logger.info("No more depositPendingTransactions to process");
-        return;
-      }
       this.logger.info(`Begin processDepositPendingTransactions for ${pendingTxs.length} pending transactions:`, {
         transactions: pendingTxs.map((tx) => ({
           nonce: tx.nonce,
           btcTxId: tx.txId,
         })),
       });
+
+      // If no pending transactions, exit early
+      if (pendingTxs.length === 0) {
+        return;
+      }
+
       // Process transactions in sequence based on their nonce values
       let currentNonce: bigint;
       const processedNonces = new Set<bigint>();
@@ -260,6 +271,7 @@ export class CrossChainTxSrv {
       throw error;
     }
   }
+
   /**
    * Processes a single transaction with retry mechanism
    * @param {Transaction} txToProcess - The transaction to process
@@ -313,18 +325,17 @@ export class CrossChainTxSrv {
       }
     }
   }
+
   /**
    * Processes all pending withdraw transactions by first checking the contract's current outbound nonce.
    * This method ensures that transactions are processed in the exact order required by the contract,
    * preventing any nonce mismatch issues.
-   *
    * The process:
    * 1. Retrieves all pending withdrawal transactions from database
    * 2. Gets the current expected nonce from the contract
    * 3. Find the transaction with matching nonce
    * 4. Processes that specific transaction
    * 5. Repeats until no more eligible transactions are found
-   *
    * @private
    * @returns {Promise<void>}
    */
@@ -333,15 +344,16 @@ export class CrossChainTxSrv {
       // Get all pending transactions (already sorted by nonce)
       const pendingTxs = await this.getWithdrawPendingTransactions();
       if (pendingTxs.length === 0) {
-        // this.logger.info("No more withdrawPendingTransactions to process");
         return;
       }
+
       this.logger.info(`Begin processWithdrawPendingTransactions for ${pendingTxs.length} pending withdraws.`, {
         transactions: pendingTxs.map((tx) => ({
           nonce: tx.nonce,
           imuaTxId: tx.txId,
         })),
       });
+
       // Track processed nonces to avoid duplicate processing
       const processedNonces = new Set<string>();
       // Process transactions based on the contract's current nonce
@@ -355,7 +367,7 @@ export class CrossChainTxSrv {
           this.logger.info(`Next withdrawal nonce to be processed: ${currentExpectedNonce}`);
           // Find matching transaction for current expected nonce
           const txToProcess = pendingTxs.find(
-            (tx) => BigInt(tx.nonce) === currentExpectedNonce && !processedNonces.has(tx.nonce.toString()),
+            (tx) => BigInt(tx.nonce) <= currentExpectedNonce && !processedNonces.has(tx.nonce.toString()),
           );
           // If no matching transaction found, we're done processing
           if (!txToProcess) {
@@ -397,42 +409,121 @@ export class CrossChainTxSrv {
   private async processWithdrawTransactionWithRetries(tx: CrossChainTx, maxRetries: number = 3): Promise<void> {
     let attempts = 0;
     const retryDelay = 5000; // 5 seconds between retries
+
+    // Check if there's already a BTC transaction record in the database
+    const btcTx = await this.getBtcTxByNonce(String(tx.nonce));
+    if (btcTx && btcTx.txId && btcTx.txId !== "") {
+      this.logger.info(`BTC transaction for nonce ${tx.nonce} already exists with txId ${btcTx.txId}`);
+      return;
+    }
+
     while (attempts < maxRetries) {
+      // Flag to track if PegOut request has been processed
+      let pegOutRequestProcessedByContract = false;
+
       try {
-        // Process the PegOut request first
-        await this.processNextPegOutRequest(tx.toChain, Number(tx.nonce));
-        // Then send the BTC transaction
+        const currentContractNonce = await this.getOutboundNonce(ClientChain.BTC);
+        const txNonce = BigInt(tx.nonce);
+        // If currentContractNonce is equal to transaction nonce, PegOut request has already been processed
+        if (txNonce <= BigInt(currentContractNonce)) {
+          pegOutRequestProcessedByContract = true;
+          this.logger.info(
+            `PegOutRequest for nonce ${tx.nonce} already processed (contract nonce: ${currentContractNonce})`,
+          );
+        }
+
+        // Process PegOutRequest (if not already processed)
+        if (!pegOutRequestProcessedByContract) {
+          await this.processNextPegOutRequest(tx.toChain, Number(tx.nonce));
+          pegOutRequestProcessedByContract = true;
+        }
+
+        // Send BTC transaction
         await this.sendBtcTransaction(tx);
-        // If we reach here, processing was successful
-        return;
+        break;
       } catch (error) {
         attempts++;
         // Check if this is a permanent error that retrying won't resolve
         if (this.isPermanentWithdrawError(error)) {
-          this.logger.error(`Permanent error processing withdraw transaction (attempt ${attempts}/${maxRetries}):`, {
+          this.logger.error(`Permanent error processing withdrawal transaction (attempt ${attempts}/${maxRetries}):`, {
             nonce: tx.nonce,
             imuaTxId: tx.txId,
             error: error instanceof Error ? error.message : String(error),
+            pegOutRequestProcessedByContract,
           });
           throw error; // Don't retry permanent errors
         }
-        this.logger.warn(`Error processing withdraw transaction (attempt ${attempts}/${maxRetries}):`, {
+        this.logger.warn(`Error processing withdrawal transaction (attempt ${attempts}/${maxRetries}):`, {
           txId: tx.txId,
           nonce: tx.nonce,
           error: error instanceof Error ? error.message : String(error),
+          pegOutRequestProcessedByContract,
         });
         // If we've reached max attempts, throw the error
         if (attempts >= maxRetries) {
-          throw new Error(`Failed to process withdraw transaction after ${maxRetries} attempts: ${error}`);
+          throw new Error(`Failed to process withdrawal transaction after ${maxRetries} attempts: ${error}`);
         }
         // Wait before retrying
         await new Promise((resolve) => setTimeout(resolve, retryDelay));
-        // Re-verify nonce before retrying (chain state might have changed)
-        const isStillNextNonce = await this.verifyImuaTxNonce(tx);
-        if (!isStillNextNonce) {
-          throw new Error(`Transaction nonce ${tx.nonce} is no longer the next expected nonce`);
-        }
       }
+    }
+  }
+
+  /**
+   * Sends a Bitcoin transaction based on the provided CrossChainTx object.
+   * This method handles both principal and reward transactions.
+   * Sends BTC transaction with pre-calculation validation
+   * Compares predicted txid with actual broadcast txid
+   * @param {CrossChainTx} tx - The cross-chain transaction object containing transaction details.
+   * @returns {Promise<void>} A promise that resolves when the transaction is sent and stored successfully.
+   * @throws {Error} If there's an error during the transaction process.
+   */
+  private async sendBtcTransaction(tx: CrossChainTx): Promise<void> {
+    this.logger.info(`Begin initiating BTC chain withdrawal transaction for nonce ${tx.nonce}.`);
+    try {
+      const existingTx = await this.getBtcTxByNonce(String(tx.nonce));
+      if (existingTx && existingTx.txId) {
+        this.logger.info(`BTC transaction already exists for nonce ${tx.nonce}, txId ${existingTx.txId}`);
+        return;
+      }
+      // Execute the transaction directly
+      const broadcastTxId = await this.executeBtcTransaction(tx);
+
+      // Update btc transaction details
+      await this.updateBtcTransaction(String(tx.nonce), broadcastTxId, "principal");
+
+      this.logger.info(`Finish sendBtcTransaction for withdrawal successfully for nonce ${tx.nonce}.`, {
+        btcTxId: broadcastTxId,
+        status: Status.Processing,
+      });
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      this.logger.error(`Error in sendBtcTransaction for withdrawal for nonce ${tx.nonce}.`, {
+        error: errorMessage,
+      });
+      throw error;
+    }
+  }
+  /**
+   * Get BTC transaction information by nonce
+   * @param nonce Transaction nonce
+   * @returns Promise<{ txId: string } | null> Returns transaction info or null
+   */
+  private async getBtcTxByNonce(nonce: string): Promise<{ txId: string } | null> {
+    try {
+      const sql = `SELECT tx_id FROM t_withdraw_btc_txs WHERE nonce = ?`;
+      const params = [nonce];
+
+      const results = await DBHelper.queryMysql(sql, params);
+      if (results.length > 0) {
+        return { txId: results[0].tx_id };
+      }
+      return null;
+    } catch (error) {
+      this.logger.warn(`Error getting BTC transaction info for nonce=${nonce}:`, {
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return null;
     }
   }
   /**
@@ -484,21 +575,23 @@ export class CrossChainTxSrv {
 
   /**
    * Retrieves all pending withdrawal transactions from the vault address in the database.
+   * Includes records where either IMUA or BTC transaction status is pending.
    * @private
    * @returns {Promise<CrossChainTx[]>} Array of pending withdraw transactions from the vault
    */
   private async getWithdrawPendingTransactions(): Promise<CrossChainTx[]> {
     try {
-      // SQL query to select pending transactions sent from the vault address
+      // SQL query to select IMUA transactions where either IMUA or BTC status is pending
       const sql = `
-      SELECT *
-      FROM t_withdraw_imua_txs
-      WHERE status = ?
-      AND from_address = ?
-      ORDER BY nonce ASC
+      SELECT imua.*
+      FROM t_withdraw_imua_txs imua
+      LEFT JOIN t_withdraw_btc_txs btc ON imua.nonce = btc.nonce
+      WHERE imua.from_address = ?
+      AND (imua.status = ? OR btc.status = ?)
+      ORDER BY imua.nonce ASC
     `;
 
-      const params = [Status.Pending, btcConfig.VAULT_ADDRESS];
+      const params = [btcConfig.VAULT_ADDRESS, Status.Pending, Status.Pending];
       const rows = await DBHelper.queryMysql(sql, params);
       return this.mapDbRowsToWithdrawTx(rows);
     } catch (error) {
@@ -822,45 +915,6 @@ export class CrossChainTxSrv {
       throw error;
     }
   }
-  /**
-   * Sends a Bitcoin transaction based on the provided CrossChainTx object.
-   * This method handles both principal and reward transactions.
-   * Sends BTC transaction with pre-calculation validation
-   * Compares predicted txid with actual broadcast txid
-   * @param {CrossChainTx} tx - The cross-chain transaction object containing transaction details.
-   * @returns {Promise<void>} A promise that resolves when the transaction is sent and stored successfully.
-   * @throws {Error} If there's an error during the transaction process.
-   */
-  private async sendBtcTransaction(tx: CrossChainTx): Promise<void> {
-    this.logger.info(`Begin initiating BTC chain withdrawal transaction for nonce ${tx.nonce}.`);
-    try {
-      // Execute the transaction directly
-      const broadcastTxId = await this.executeBtcTransaction(tx);
-
-      // Store transaction details
-      await this.storeBtcTransaction(String(tx.nonce), broadcastTxId, "principal");
-
-      this.logger.info(`Finish sendBtcTransaction for withdrawal successfully for nonce ${tx.nonce}.`, {
-        btcTxId: broadcastTxId,
-        status: Status.Processing,
-      });
-    } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
-      this.logger.error("Error in sendBtcTransaction for withdrawal for nonce ${tx.nonce}.", {
-        error: errorMessage,
-      });
-      throw error;
-    }
-  }
-
-  /**
-   * Checks if address is Native SegWit
-   * @param address Bitcoin address to check
-   * @returns boolean indicating if address is Native SegWit
-   */
-  private isNativeSegWitAddress(address: string): boolean {
-    return address.startsWith("bc1q") || address.startsWith("tb1q");
-  }
 
   /**
    * Executes the appropriate Bitcoin transaction based on the fromAddress in the CrossChainTx object.
@@ -902,7 +956,7 @@ export class CrossChainTxSrv {
       const params = [receipt.hash, nonce, receipt.blockNumber, status, data];
 
       const results = await DBHelper.queryMysql(sql, params);
-      this.logger.log("Finish storeImuaTransaction for deposit successfully.", results.info);
+      this.logger.info("Finish storeImuaTransaction for deposit successfully.", results.info);
     } catch (error) {
       this.logger.error("Error in storeImuaTransaction for deposit.", {
         txId,
@@ -915,31 +969,35 @@ export class CrossChainTxSrv {
   }
 
   /**
-   * Stores a BTC transaction in the database.
+   * Update a BTC transaction in the database.
    * @private
    * @param {string} nonce - The transaction  nonce
    * @param {string} btcTxId - The BTC transaction ID
    * @param {"principal" | "reward"} type - The type of transaction
    */
-  private async storeBtcTransaction(nonce: string, btcTxId: string, type: "principal" | "reward"): Promise<void> {
+  private async updateBtcTransaction(nonce: string, btcTxId: string, type: "principal" | "reward"): Promise<void> {
     try {
-      const sql = `INSERT INTO t_withdraw_btc_txs (nonce, tx_id, type, status) VALUES (?, ?, ?, ?)`;
+      const sql = `INSERT INTO t_withdraw_btc_txs (nonce, tx_id, type, status)
+      VALUES (?, ?, ?, ?)
+      ON DUPLICATE KEY UPDATE
+        tx_id = VALUES(tx_id),
+        status = VALUES(status),
+        type = VALUES(type)`;
       const params = [nonce, btcTxId, type, Status.Processing];
 
       const results = await DBHelper.queryMysql(sql, params);
-
-      this.logger.info(`Finish storeBtcTransaction for withdrawal nonce ${nonce} successfully.`, {
+      const operationType = results.affectedRows === 1 ? "Inserted" : "Updated";
+      this.logger.info(`Finish updateBtcTransaction for withdrawal nonce ${nonce} successfully.`, {
         type,
         btcTxId,
-        info: results.info,
+        info: operationType,
       });
     } catch (error) {
-      this.logger.error("Error in storeBtcTransaction for withdrawal nonce ${nonce} .", {
+      this.logger.error("Error in updateBtcTransaction for withdrawal nonce ${nonce} .", {
         type,
         btcTxId,
         error: {
           message: error instanceof Error ? error.message : String(error),
-          stack: error instanceof Error ? error.stack : undefined,
         },
       });
 
@@ -991,7 +1049,6 @@ export class CrossChainTxSrv {
     } catch (error) {
       this.logger.error("Error in getWithdrawTransactionsByStatus.", {
         message: error instanceof Error ? error.message : String(error),
-        stack: error instanceof Error ? error.stack : undefined,
       });
 
       return [];
@@ -1089,91 +1146,168 @@ export class CrossChainTxSrv {
       throw error;
     }
   }
+
   /**
    * Processes successful withdraw transactions by calling the smart contract's processPegOut function.
    * Adds a retry mechanism similar to deposit/withdraw pending handlers.
    * @returns {Promise<void>}
    */
   public async processSuccessfulWithdraws(): Promise<void> {
-    try {
-      const transactions = await this.getWithdrawTransactionsByStatus();
-      if (transactions.length === 0) {
-        return;
-      }
-      // Log detailed information about transactions to be processed
-      this.logger.info(`Begin processSuccessfulWithdraws for ${transactions.length} withdrawal.`, {
-        transactions: transactions.map((tx) => ({
-          nonce: tx.nonce,
-          tx_id: tx.tx_id,
-        })),
-      });
-      for (const tx of transactions) {
-        // Retry parameters
-        const maxRetries = 3;
-        const retryDelay = 5000; // 5 seconds between retries
-        let attempts = 0;
-        while (attempts < maxRetries) {
-          try {
-            this.logger.info(`Begin processSuccessfulWithdraws for withdrawal nonce: ${tx.nonce}`);
-            const clientChainId = ClientChainId[ClientChain.BTC];
-            const requestNonce = Number(tx.nonce);
-            const bytes32BtcTxId = ethers.getBytes(`0x${tx.tx_id.toLowerCase()}`);
+    const transactions = await this.getWithdrawTransactionsByStatus();
+    if (transactions.length === 0) {
+      return;
+    }
 
-            // Prepare the transaction data
-            const data = this.utxoContract.interface.encodeFunctionData("markPegOutRequestProcessed", [
-              clientChainId,
-              requestNonce,
-              bytes32BtcTxId,
-            ]);
-            // Unified abstraction for preparing and signing
-            const { txObject } = await this.prepareAndSignImuaTransaction(data);
-            // Send the transaction
-            const txResponse = await this.signatureImuaSrv.sendTransaction(txObject);
-            // Wait for the transaction to be mined and check the status
-            const receipt = await txResponse.wait();
-            if (!receipt || receipt.status === 0) {
-              throw new Error(
-                "processSuccessfulWithdraws for markPegOutRequestProcessed withdrawal: pending on the chain or failed",
-              );
-            }
-            // Update the transaction status in the database
-            await this.updateTxStatusByNonce(tx.nonce, Status.Success, "withdraw", "imua");
-            this.logger.info("Finish processSuccessfulWithdraws successfully.", {
-              imuaTxNonce: tx.nonce,
-              txHash: receipt?.hash,
-            });
-            break; // Success, exit retry loop
-          } catch (error) {
-            attempts++;
-            this.logger.error("Error in processSuccessfulWithdraws.", {
-              imuaTxNonce: tx.nonce,
-              attempts,
-              error: {
-                message: error instanceof Error ? error.message : String(error),
-                stack: error instanceof Error ? error.stack : undefined,
-              },
-            });
-            // If reached max retries, throw error
-            if (attempts >= maxRetries) {
-              this.logger.error(
-                `Failed to processSuccessfulWithdraws for nonce ${tx.nonce} after ${maxRetries} attempts.`,
-                {
-                  imuaTxNonce: tx.nonce,
-                  error: error instanceof Error ? error.message : String(error),
-                },
-              );
-              break;
-            }
-            // Wait before next retry
-            await new Promise((resolve) => setTimeout(resolve, retryDelay));
+    this.logger.info(`Begin processSuccessfulWithdraws for ${transactions.length} withdrawal.`, {
+      transactions: transactions.map((tx) => ({
+        nonce: tx.nonce,
+        tx_id: tx.tx_id,
+      })),
+    });
+
+    for (const tx of transactions) {
+      const maxRetries = 3;
+      const retryDelay = 5000; // 5 seconds between retries
+      let attempts = 0;
+      while (attempts < maxRetries) {
+        try {
+          this.logger.info(`Begin processSuccessfulWithdraws for withdrawal nonce: ${tx.nonce}`);
+          const clientChainId = ClientChainId[ClientChain.BTC];
+          const requestNonce = Number(tx.nonce);
+          const bytes32BtcTxId = ethers.getBytes(`0x${tx.tx_id.toLowerCase()}`);
+
+          // Validate BTC transaction ID before processing
+          const isValidTxId = await this.validateBtcTxId(ClientChain.BTC, requestNonce, tx.tx_id);
+          if (!isValidTxId) {
+            this.logger.error(`BTC transaction ID validation failed for nonce ${requestNonce}`); // already handled.
+            return;
           }
+
+          // Prepare the transaction data
+          const data = this.utxoContract.interface.encodeFunctionData("markPegOutRequestProcessed", [
+            clientChainId,
+            requestNonce,
+            bytes32BtcTxId,
+          ]);
+          // Unified abstraction for preparing and signing
+          const { txObject } = await this.prepareAndSignImuaTransaction(data);
+          // Send the transaction
+          const txResponse = await this.signatureImuaSrv.sendTransaction(txObject);
+          // Wait for the transaction to be mined and check the status
+          const receipt = await txResponse.wait();
+          if (!receipt || receipt.status === 0) {
+            throw new Error(
+              "processSuccessfulWithdraws for markPegOutRequestProcessed withdrawal: pending on the chain or failed",
+            );
+          }
+          // Update the transaction status in the database
+          await this.updateTxStatusByNonce(tx.nonce, Status.Success, "withdraw", "imua");
+          this.logger.info("Finish processSuccessfulWithdraws successfully.", {
+            imuaTxNonce: tx.nonce,
+            btcTxId: bytes32BtcTxId,
+            txHash: receipt?.hash,
+          });
+          break; // Success, exit retry loop
+        } catch (error) {
+          attempts++;
+          this.logger.error("Error in processSuccessfulWithdraws.", {
+            imuaTxNonce: tx.nonce,
+            attempts,
+            error: {
+              message: error instanceof Error ? error.message : String(error),
+            },
+          });
+          // If reached max retries, throw error
+          if (attempts >= maxRetries) {
+            this.logger.error(
+              `Failed to processSuccessfulWithdraws for nonce ${tx.nonce} after ${maxRetries} attempts.`,
+              {
+                imuaTxNonce: tx.nonce,
+                error: error instanceof Error ? error.message : String(error),
+              },
+            );
+            break;
+          }
+          // Wait before the next retry
+          await new Promise((resolve) => setTimeout(resolve, retryDelay));
         }
       }
-    } catch (error) {
-      this.logger.error("Error in processSuccessfulWithdraws.", {
-        message: error instanceof Error ? error.message : String(error),
-        stack: error instanceof Error ? error.stack : undefined,
+    }
+  }
+
+  /**
+   * Check if a PegOut request has been processed on-chain
+   * @param clientChain The client chain
+   * @param nonce The request nonce
+   * @returns true if processed, false otherwise
+   */
+  private async isPegOutRequestProcessed(clientChain: ClientChain, nonce: number): Promise<boolean> {
+    try {
+      const clientChainId = ClientChainId[clientChain];
+
+      // Use the contract's getter method to check if pegOutTxId is set
+      const pegOutTxId = await this.utxoContract.getPegoutTxId(clientChainId, nonce);
+
+      // If pegOutTxId is not zero bytes, the request has been processed
+      const isProcessed = pegOutTxId !== ethers.ZeroHash;
+
+      this.logger.debug(`Checked PegOut request status`, {
+        clientChainId,
+        nonce,
+        pegOutTxId,
+        isProcessed,
       });
+
+      return isProcessed;
+    } catch (error) {
+      this.logger.error("Error checking if PegOut request is processed:", {
+        clientChain,
+        nonce,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      // On error, assume not processed to allow retry
+      return false;
+    }
+  }
+
+  /**
+   * Validate that the BTC transaction ID matches what's expected on-chain
+   * @param clientChain The client chain
+   * @param nonce The request nonce
+   * @param expectedBtcTxId The BTC transaction ID we want to mark
+   * @returns true if validation passes, false otherwise
+   */
+  private async validateBtcTxId(clientChain: ClientChain, nonce: number, expectedBtcTxId: string): Promise<boolean> {
+    try {
+      const clientChainId = ClientChainId[clientChain];
+      const onChainTxId = await this.utxoContract.getPegoutTxId(clientChainId, nonce);
+
+      // If not processed yet (zero hash), validation passes
+      if (onChainTxId === ethers.ZeroHash) {
+        return true;
+      }
+
+      // If already processed, check if the stored txId matches our expected one
+      const expectedBytes32 = ethers.getBytes(`0x${expectedBtcTxId.toLowerCase()}`);
+      const expectedHex = ethers.hexlify(expectedBytes32);
+
+      this.logger.warn(`Failed validateBtcTxId for nonce ${nonce}`, {
+        onChainTxId,
+        expectedTxId: expectedHex,
+        originalTxId: expectedBtcTxId,
+      });
+
+      return false;
+    } catch (error) {
+      this.logger.error("Error in validateBtcTxId: ", {
+        clientChain,
+        nonce,
+        expectedBtcTxId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+
+      // On error, assume validation passes to allow processing
+      return true;
     }
   }
 
@@ -1203,6 +1337,10 @@ export class CrossChainTxSrv {
       // Fetch the current gas price from the network
       const currentGasPrice = (await this.imuaProvider.getFeeData()).gasPrice;
 
+      this.logger.info("gasEstimate and currentGasPrice for prepareAndSignImuaTransaction.", {
+        gasEstimate,
+        currentGasPrice,
+      });
       // Build the transaction object
       const txObject = {
         from: fromAddress,

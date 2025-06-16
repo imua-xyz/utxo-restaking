@@ -1,0 +1,31 @@
+@host = http://35.175.192.126:8084/testnet/api
+@contentType = application/json
+
+### Get Address UTXO List
+# @name getUtxoList
+GET {{host}}/address/tb1qpgk5kcsyh5vem49n4dsw8r7x20s42w0p27p0km/utxo
+Content-Type: {{contentType}}
+
+###
+
+### Get Transaction Details for first UTXO
+GET {{host}}/tx/{{getUtxoList.response.body.$[0].txid}}
+Content-Type: {{contentType}}
+
+###
+
+### Get Transaction Details for second UTXO
+GET {{host}}/tx/{{getUtxoList.response.body.$[1].txid}}
+Content-Type: {{contentType}}
+
+###
+
+### Get Transaction Details for third UTXO
+GET {{host}}/tx/{{getUtxoList.response.body.$[2].txid}}
+Content-Type: {{contentType}}
+
+###
+
+### Get feerate
+GET {{host}}/fee-estimates
+Content-Type: {{contentType}}

@@ -359,7 +359,7 @@ class MonitorBtcSrv {
   }
 
   /**
-   * Process withdraw transactions in batches.
+   * The Process withdraws transactions in batches.
    *
    * This method performs the following steps:
    * 1. Retrieves all non-success transaction IDs.
@@ -405,7 +405,11 @@ class MonitorBtcSrv {
         "SELECT tx_id FROM" + " t_withdraw_btc_txs WHERE status != 'success'",
         [],
       );
-      return results.map((row: any) => row.tx_id);
+      return results
+        .map((row: any) => row.tx_id)
+        .filter((txId: string) => {
+          return txId && txId.trim().length > 0;
+        });
     } catch (error) {
       this.logger.error("Error getting non-success transactions:", { error });
       return [];
