@@ -4,6 +4,9 @@ import { Base58CheckResult, Bech32Result, fromBase58Check, fromBech32 } from "bi
 import type * as cs from "@cubist-labs/cubesigner-sdk";
 import type { TransactionOutput } from "bitcoinjs-lib/src/psbt";
 import * as bitcoin from "bitcoinjs-lib";
+import { MfaManager } from "../cubist/mfaManager";
+import { cubeSignerConfig } from "../config/config";
+import logger from "./proxyLogger";
 
 type AddressType = "legacy" | "segwit_nested" | "segwit_native" | "segwit_taproot";
 
@@ -337,6 +340,7 @@ export async function addInputBasedOnAddressType(psbt: bitcoin.Psbt, utxo: Utxo,
 
 /**
  * Signs a Partially Signed Bitcoin Transaction (PSBT) using a specified key.
+ * Supports MFA (Multi-Factor Authentication) when enabled in configuration.
  *
  * @param {bc.Psbt} psbt - The PSBT to be signed.
  * @param {any} fromKey - The key used to sign the PSBT.
@@ -349,21 +353,83 @@ export async function signPsbtWithEndpoint(psbt: bc.Psbt, fromKey: any): Promise
     sign_all_scripts: false, // Usually not required, especially for key spends
   };
 
-  // Sign the PSBT using the provided key
-  const psbtSignResponse = await fromKey.signPsbt(psbtSignRequest);
+  try {
+    // Sign the PSBT using the provided key
+    const psbtSignResponse = await fromKey.signPsbt(psbtSignRequest);
 
-  // Extract the signed PSBT from the response
-  const signedPsbt = bc.Psbt.fromHex(psbtSignResponse.data().psbt);
+    // Handle MFA if enabled and required
+    const finalResponse = await handleMfaIfRequired(psbtSignResponse, fromKey);
 
-  // Finalize all inputs in the signed PSBT
-  console.log("Calling finalizeAllInputs on PSBT signed with the PSBT endpoint");
-  signedPsbt.finalizeAllInputs();
+    // Extract the signed PSBT from the response
+    const signedPsbt = bc.Psbt.fromHex((finalResponse as any).psbt);
 
-  // Extract the transaction and return its hex representation
-  const txFromPsbt = signedPsbt.extractTransaction().toHex();
-  console.log(`Result of PSBT signing endpoint: ${txFromPsbt}`);
+    // Finalize all inputs in the signed PSBT
+    console.log("Calling finalizeAllInputs on PSBT signed with the PSBT endpoint");
+    signedPsbt.finalizeAllInputs();
 
-  return txFromPsbt;
+    // Extract the transaction and return its hex representation
+    const txFromPsbt = signedPsbt.extractTransaction().toHex();
+    console.log(`Result of PSBT signing endpoint: ${txFromPsbt}`);
+
+    return txFromPsbt;
+  } catch (error) {
+    logger.error("Error in signPsbtWithEndpoint:", error);
+    throw error;
+  }
+}
+
+/**
+ * Handle MFA requirements based on CubeSigner response
+ * @param response The response from CubeSigner signing operation
+ * @param fromKey The signing key for getting the client
+ * @returns Promise resolving to the final response after MFA approval (if required)
+ */
+async function handleMfaIfRequired<T>(response: cs.CubeSignerResponse<T>, fromKey: any): Promise<T> {
+  // Check if the response requires MFA approval based on CubeSigner's return result
+  if (response.mfaId()) {
+    const mfaId = response.mfaId()!;
+    logger.info(`PSBT signing requires MFA approval. MFA ID: ${mfaId}`);
+
+    try {
+      // Get the client from the key (assuming the key has access to the client)
+      const client = fromKey.client || (await getClientFromKey(fromKey));
+      const mfaManager = new MfaManager(client);
+
+      // Handle the MFA approval workflow
+      return await mfaManager.handleMfaResponse(response);
+    } catch (error) {
+      logger.error(`MFA handling failed for request ${mfaId}:`, error);
+      throw new Error(`MFA approval failed: ${error instanceof Error ? error.message : "Unknown error"}`);
+    }
+  }
+
+  // No MFA required, return the result directly
+  logger.debug("No MFA required for this signing operation");
+  return await response.data();
+}
+
+/**
+ * Get CubeSigner client from signing key
+ * This is a fallback method to get the client when it's not directly available
+ * @param fromKey The signing key
+ * @returns CubeSigner client
+ */
+async function getClientFromKey(fromKey: any): Promise<cs.CubeSignerClient> {
+  // Try to get client from the key object
+  if (fromKey.client) {
+    return fromKey.client;
+  }
+
+  // If key doesn't have direct client access, we need to create a new client
+  // This should match the client creation logic used elsewhere in the application
+  const { createCubeSignerClientWithDefault } = await import("../cubist/csClient");
+  const client = await createCubeSignerClientWithDefault(cubeSignerConfig.CUBE_SIGNER_TOKEN);
+
+  if (!client) {
+    throw new Error("Failed to create CubeSigner client for MFA handling");
+  }
+
+  return client;
 }
 
 /**
