@@ -6,12 +6,12 @@ import {
   getNetworkFromAddress,
   estimateFee,
   type Utxo,
-  signPsbtWithEndpoint,
   addInputBasedOnAddressType,
 } from "../utils/sigutil";
 import { getFeeRate, getUtxos, postTransaction, getTransactionDetails } from "../network/network";
 import { transferConfig, cubeSignerConfig, btcConfig } from "../config/config";
-import { createCubeSignerClientWithDefault } from "./csClient";
+import { createCubeSignerClient } from "./csClient";
+import { MfaManager, MfaStatus } from "./mfaManager";
 import { CrossChainTx } from "../types/crossChainTxTypes";
 import logger from "../utils/proxyLogger";
 
@@ -27,6 +27,7 @@ interface TransactionParams {
   amount: number; //required amount to send
   actualAmount: number; // actual amount to send
   dustThreshold: number;
+  nonce: bigint; // Nonce for transaction tracking and MFA recovery
 }
 
 /**
@@ -50,24 +51,30 @@ interface TransactionCalculation {
   actualAmount: number;
 }
 /**
- * Check CubeSigner connectivity and validate signing key availability
- * This function should be called before transaction assembly to avoid wasted computation
+ * Initialize CubeSigner client and MFA manager with connectivity validation
+ * This function combines client initialization, key validation, and MFA manager setup
  * @param fromAddress The address that needs to be signed
- * @returns Promise resolving to signing key if successful
+ * @returns Promise resolving to object with signing key and MFA manager
  * @throws Error if CubeSigner is not accessible or signing key not found
  */
-async function validateCubeSignerConnectivity(fromAddress: string): Promise<any> {
+async function initializeCubeSignerWithMfa(fromAddress: string): Promise<{
+  signingKey: any;
+  mfaManager: MfaManager;
+  client: any;
+}> {
   try {
-    // Create CubeSigner client
-    const client = await createCubeSignerClientWithDefault(cubeSignerConfig.CUBE_SIGNER_TOKEN);
+    // Create CubeSigner client (single initialization)
+    const client = await createCubeSignerClient(cubeSignerConfig.CUBE_SIGNER_TOKEN);
     if (!client) {
       throw new Error("Failed to create CubeSigner client - client initialization failed");
     }
+
     // Get signing keys to verify connectivity
     const keys = await client.sessionKeys();
     if (!keys || keys.length === 0) {
       throw new Error("CubeSigner client connected but no session keys available");
     }
+
     // Find the specific signing key for the address
     const signingKey = keys.find((key) => key.materialId === fromAddress);
     if (!signingKey) {
@@ -75,11 +82,20 @@ async function validateCubeSignerConnectivity(fromAddress: string): Promise<any>
         `No signing key found for address ${fromAddress}. Available keys: ${keys.map((k) => k.materialId).join(", ")}`,
       );
     }
-    logger.info(`CubeSigner connectivity validated successfully for address: ${fromAddress}`);
-    return signingKey;
+
+    // Initialize MFA manager with the same client instance
+    const mfaManager = new MfaManager(client);
+
+    logger.info(`CubeSigner connectivity validated and MFA manager initialized for address: ${fromAddress}`);
+    
+    return {
+      signingKey,
+      mfaManager,
+      client
+    };
   } catch (error) {
-    logger.error(`CubeSigner connectivity validation failed for address ${fromAddress}:`, error);
-    throw new Error(`CubeSigner validation failed: ${error instanceof Error ? error.message : "Unknown error"}`);
+    logger.error(`CubeSigner initialization failed for address ${fromAddress}:`, error);
+    throw new Error(`CubeSigner initialization failed: ${error instanceof Error ? error.message : "Unknown error"}`);
   }
 }
 /**
@@ -230,6 +246,7 @@ class BitcoinTransactionBuilder {
   private network: bc.Network;
   private baseUrl: string;
   private readonly txCache: Map<string, any>;
+  private mfaManager: MfaManager | null = null;
 
   /**
    * Constructor initializes the transaction builder with network and base URL
@@ -270,23 +287,54 @@ class BitcoinTransactionBuilder {
   /**
    * Main method to build and execute a transaction
    * Handles the entire transaction lifecycle including UTXO selection,
-   * fee calculation, and transaction signing
+   * fee calculation, and transaction signing with MFA recovery support
    * @param params Transaction parameters
    * @returns Promise resolving to transaction ID
    * @throws Error if transaction building fails
    */
   async buildTransaction(params: TransactionParams): Promise<string> {
-    const { fromAddress, toAddress, dustThreshold } = params;
-    let selectedUtxos: Utxo[] = [];
-    let signingKey: any;
-
+    const { fromAddress, dustThreshold, nonce } = params;
     try {
       // Validate the transaction amount
       this.validateAmount(params.amount, dustThreshold);
 
-      // Validate cubist connection
-      signingKey = await validateCubeSignerConnectivity(fromAddress);
-      logger.info("CubeSigner connectivity validated, proceeding with transaction assembly");
+      // Step 1: Initialize CubeSigner and MFA manager (single initialization)
+      const { signingKey, mfaManager } = await initializeCubeSignerWithMfa(fromAddress);
+      
+      // Set MFA manager on class instance for later use
+      this.mfaManager = mfaManager;
+
+      // Step 2: Check for MFA recovery
+      const activeMfa = await mfaManager.findActiveMfaAttempt(nonce);
+
+      if (activeMfa) {
+        logger.info(`Found active MFA for nonce ${nonce}, resuming MFA flow`);
+        return await this.resumeMfaTransaction(activeMfa, mfaManager, signingKey, params);
+      }
+
+      // Step 3: No active MFA found, proceed with new transaction
+      logger.debug(`No active MFA found for nonce ${nonce}, proceeding with new transaction`);
+      return await this.buildNewTransaction(params, signingKey);
+
+    } catch (error) {
+      logger.error("Transaction building failed:", error);
+      throw error;
+    }
+  }
+
+  /**
+   * Build and execute a new transaction (no MFA recovery)
+   * @param params Transaction parameters
+   * @param signingKey Pre-validated signing key
+   * @returns Promise resolving to transaction ID
+   * @private
+   */
+  private async buildNewTransaction(params: TransactionParams, signingKey: any): Promise<string> {
+    const { fromAddress, toAddress, dustThreshold, nonce } = params;
+    let selectedUtxos: Utxo[] = [];
+
+    try {
+      logger.info("Building new transaction with UTXO selection and signing");
 
       // Calculate transaction parameters with atomic UTXO locking
       const calculationResult = await this.calculateTransactionParameters(params);
@@ -295,6 +343,7 @@ class BitcoinTransactionBuilder {
 
       const psbt = new bc.Psbt({ network: this.network });
       this.initializePsbt(psbt);
+
       // Add inputs to the transaction
       for (const utxo of selectedUtxos) {
         await addInputBasedOnAddressType(psbt, utxo, fromAddress);
@@ -313,20 +362,21 @@ class BitcoinTransactionBuilder {
         });
       }
 
-      // Sign and broadcast the transaction (reuse the validated signingKey)
-      const txid = await this.signAndBroadcastWithKey(psbt, signingKey);
+      // Sign and broadcast the transaction
+      const txid = await this.signAndBroadcastWithKey(psbt, signingKey, nonce);
+
       // If we get here, transaction was successful (we have txid)
       // Mark UTXOs as spent - they are now consumed by the blockchain
       // UtxoManager.markUtxosAsSpent(selectedUtxos);
-      logger.info(`Transaction successful with txid: ${txid}`);
+      logger.info(`New transaction successful with txid: ${txid}`);
       return txid;
+
     } catch (error) {
       // Transaction failed - unlock UTXOs, so they can be used by other transactions
       if (selectedUtxos.length > 0) {
-        logger.info("Transaction failed, unlocking selected UTXOs for reuse");
+        logger.info("New transaction failed, unlocking selected UTXOs for reuse");
         UtxoManager.unlockUtxos(selectedUtxos);
       }
-      logger.error("Transaction building failed:", error);
       throw error;
     }
   }
@@ -627,46 +677,304 @@ class BitcoinTransactionBuilder {
     }
   }
 
+
   /**
-   * Sign and broadcast transaction with pre-validated signing key
+   * Sign and broadcast transaction with pre-validated signing key and MFA support
    * @param psbt PSBT instance to sign
    * @param signingKey Pre-validated signing key
+   * @param nonce Nonce for MFA tracking
    * @returns Promise resolving to transaction ID
    */
-  private async signAndBroadcastWithKey(psbt: bc.Psbt, signingKey: any): Promise<string> {
+  private async signAndBroadcastWithKey(psbt: bc.Psbt, signingKey: any, nonce: bigint): Promise<string> {
     try {
-      // Sign transaction with the pre-validated key
-      const signedTx = await signPsbtWithEndpoint(psbt, signingKey);
+      // Use the already initialized MFA manager from class instance
+      if (!this.mfaManager) {
+        throw new Error("MFA manager not initialized - this should not happen");
+      }
+
+      // Sign transaction with MFA support
+      const signedTx = await this.mfaManager.signPsbtWithMfa(psbt, signingKey, nonce);
+
       // Broadcast transaction
       const txid = await postTransaction(this.baseUrl, signedTx);
       logger.info(`broadcast btc transaction successful. txid: ${txid}`);
+      
+      // Update MFA status to reflect successful broadcast
+      // Find the MFA attempt to get the MFA ID for status update
+      const mfaAttempt = await this.mfaManager.findActiveMfaAttempt(nonce);
+      if (mfaAttempt) {
+        await this.mfaManager.updateMfaStatus(mfaAttempt.mfa_id, MfaStatus.BROADCAST_SUCCESS);
+      }
+      
       return txid;
     } catch (error) {
       logger.error("Error in signAndBroadcastWithKey:", error);
+      
+      // Update MFA status to reflect broadcast failure if MFA was involved
+      try {
+        if (this.mfaManager) {
+          const mfaAttempt = await this.mfaManager.findActiveMfaAttempt(nonce);
+          if (mfaAttempt) {
+            await this.mfaManager.updateMfaStatus(mfaAttempt.mfa_id, MfaStatus.BROADCAST_FAILED);
+          }
+        }
+      } catch (statusError) {
+        logger.warn("Failed to update MFA status after broadcast error:", statusError);
+      }
+      
       throw error;
     }
   }
+
   /**
-   * Sign and broadcast transaction (legacy method for backward compatibility)
-   * @param psbt PSBT instance to sign
-   * @param fromAddress Source address for signing key lookup
+   * Resume MFA transaction flow for system crash recovery
+   * @param activeMfa Active MFA attempt from database
+   * @param mfaManager Initialized MFA manager
+   * @param signingKey Pre-validated signing key
+   * @param params Transaction parameters
    * @returns Promise resolving to transaction ID
    */
-  private async signAndBroadcast(psbt: bc.Psbt, fromAddress: string): Promise<string> {
-    try {
-      const signingKey = await validateCubeSignerConnectivity(fromAddress);
+  private async resumeMfaTransaction(
+    activeMfa: any,
+    mfaManager: MfaManager,
+    signingKey: any,
+    params: TransactionParams
+  ): Promise<string> {
+    const { mfa_id: mfaId, status, nonce, expires_at: dbExpiresAt } = activeMfa;
 
-      // Sign transaction
-      const signedTx = await signPsbtWithEndpoint(psbt, signingKey);
+    // Step 1: Check if MFA has expired based on database record
+    const now = new Date();
+    const expiresAt = new Date(dbExpiresAt);
+    if (now > expiresAt) {
+      logger.error(
+        `MFA ${mfaId} has expired (DB: ${expiresAt.toISOString()}), ending current processing`,
+      );
+      // Update database status to expired
+      await mfaManager.updateMfaStatus(mfaId, "expired" as any);
+      throw new Error(
+        `MFA ${mfaId} has expired, will retry on next nonce polling`,
+      );
+    }
+
+    // Step 2: Check actual MFA status from CubeSigner API
+    try {
+      const mfaRequest = await mfaManager.getMfaRequestFromApi(mfaId);
+
+      // Check if MFA has been approved in CubeSigner
+      if (mfaRequest.approved && mfaRequest.receipt) {
+        logger.info(
+          `MFA ${mfaId} is approved in CubeSigner, updating database and completing transaction`,
+        );
+        // Update database status to approved
+        await mfaManager.updateMfaStatus(mfaId, "approved" as any);
+        return await this.completeApprovedMfaTransaction(activeMfa, mfaManager, signingKey, params);
+      }
+
+      // Check CubeSigner expiration time
+      if (mfaRequest.error) {
+        logger.error(`CubeSigner MFA error for ${mfaId}: ${mfaRequest.error}`);
+        await mfaManager.updateMfaStatus(mfaId, "broadcast_failed" as any);
+        throw new Error(`CubeSigner MFA error: ${mfaRequest.error}`);
+      }
+
+      // Continue waiting for approval
+      logger.info(`MFA ${mfaId} still pending, continuing to wait for approval`);
+      return await this.continueWaitingForMfa(activeMfa, mfaManager, signingKey, params);
+
+    } catch (error) {
+      logger.error(`Error checking MFA status for ${mfaId}:`, error);
+      await mfaManager.updateMfaStatus(mfaId, "broadcast_failed" as any);
+      throw error;
+    }
+  }
+
+  /**
+   * Complete approved MFA transaction by reconstructing and broadcasting
+   * @param activeMfa Active MFA attempt from database
+   * @param mfaManager MFA manager instance
+   * @param signingKey Pre-validated signing key
+   * @param params Transaction parameters
+   * @returns Promise resolving to transaction ID
+   */
+  private async completeApprovedMfaTransaction(
+    activeMfa: any,
+    mfaManager: MfaManager,
+    signingKey: any,
+    params: TransactionParams
+  ): Promise<string> {
+    const { mfa_id: mfaId, psbtHex, transaction_data } = activeMfa;
+
+    try {
+      if (!psbtHex) {
+        // No stored PSBT, need to rebuild (may cause inconsistency)
+        logger.warn(`No stored PSBT for MFA ${mfaId}, rebuilding transaction`);
+        return await this.rebuildAndComplete(activeMfa, mfaManager, signingKey, params);
+      }
+
+      // Restore PSBT from hex
+      const psbt = bc.Psbt.fromHex(psbtHex);
+      logger.info(`Restored PSBT for MFA ${mfaId} from stored hex`);
+
+      // Validate stored UTXOs are still available (crash recovery)
+      if (transaction_data) {
+        const transactionData = JSON.parse(transaction_data);
+        const utxosStillAvailable = await this.validateStoredUtxos(transactionData.selectedUtxos);
+        if (!utxosStillAvailable) {
+          logger.warn(`Stored UTXOs for MFA ${mfaId} no longer available, rebuilding transaction`);
+          return await this.rebuildAndComplete(activeMfa, mfaManager, signingKey, params);
+        }
+      }
+
+      // Use MFA manager to resume signing with existing MFA
+      const signedTx = await mfaManager.resumePsbtSigningWithExistingMfa(psbt, signingKey, mfaId);
 
       // Broadcast transaction
       const txid = await postTransaction(this.baseUrl, signedTx);
-      logger.info(`broadcast btc transaction  successful. txid: ${txid}`);
+      logger.info(`MFA recovery successful - broadcast BTC transaction with txid: ${txid}`);
+
+      // Update MFA status to broadcast success
+      await mfaManager.updateMfaStatus(mfaId, "broadcast_success" as any);
 
       return txid;
+
     } catch (error) {
-      logger.error("Error in signAndBroadcast:", error);
+      logger.error(`Error completing approved MFA transaction ${mfaId}:`, error);
+      await mfaManager.updateMfaStatus(mfaId, "broadcast_failed" as any);
       throw error;
+    }
+  }
+
+  /**
+   * Continue waiting for MFA approval
+   * @param activeMfa Active MFA attempt from database
+   * @param mfaManager MFA manager instance
+   * @param signingKey Pre-validated signing key
+   * @param params Transaction parameters
+   * @returns Promise resolving to transaction ID
+   */
+  private async continueWaitingForMfa(
+    activeMfa: any,
+    mfaManager: MfaManager,
+    signingKey: any,
+    params: TransactionParams
+  ): Promise<string> {
+    const { mfa_id: mfaId, psbtHex } = activeMfa;
+
+    try {
+      if (!psbtHex) {
+        throw new Error(`No stored PSBT for MFA ${mfaId}, cannot continue waiting`);
+      }
+
+      // Restore PSBT from hex
+      const psbt = bc.Psbt.fromHex(psbtHex);
+
+      // Continue waiting for MFA approval and then sign using existing MFA
+      const signedTx = await mfaManager.resumePsbtSigningWithExistingMfa(psbt, signingKey, mfaId);
+
+      // Broadcast transaction
+      const txid = await postTransaction(this.baseUrl, signedTx);
+      logger.info(`MFA approval completed - broadcast BTC transaction with txid: ${txid}`);
+
+      // Update MFA status to broadcast success
+      await mfaManager.updateMfaStatus(mfaId, "broadcast_success" as any);
+
+      return txid;
+
+    } catch (error) {
+      logger.error(`Error waiting for MFA approval ${mfaId}:`, error);
+      await mfaManager.updateMfaStatus(mfaId, "broadcast_failed" as any);
+      throw error;
+    }
+  }
+
+  /**
+   * Rebuild transaction when stored PSBT is unavailable
+   * @param activeMfa Active MFA attempt from database
+   * @param mfaManager MFA manager instance
+   * @param signingKey Pre-validated signing key
+   * @param params Transaction parameters
+   * @returns Promise resolving to transaction ID
+   */
+  private async rebuildAndComplete(
+    activeMfa: any,
+    mfaManager: MfaManager,
+    signingKey: any,
+    params: TransactionParams
+  ): Promise<string> {
+    const { mfa_id: mfaId } = activeMfa;
+
+    logger.warn(`Rebuilding transaction for MFA ${mfaId} - this may cause inconsistency`);
+
+    try {
+      // Mark the old MFA as failed since we're rebuilding
+      await mfaManager.updateMfaStatus(mfaId, "broadcast_failed" as any);
+
+      // Rebuild the transaction with new UTXO selection
+      // This will create a new MFA request if needed
+      const calculationResult = await this.calculateTransactionParameters(params);
+      const { selectedUtxos, fee, change, actualAmount } = calculationResult;
+
+      const psbt = new bc.Psbt({ network: this.network });
+      this.initializePsbt(psbt);
+
+      // Add inputs to the transaction
+      for (const utxo of selectedUtxos) {
+        await addInputBasedOnAddressType(psbt, utxo, params.fromAddress);
+      }
+
+      psbt.addOutput({
+        address: params.toAddress,
+        value: actualAmount,
+      });
+
+      // Add change output if above dust threshold
+      if (change > params.dustThreshold) {
+        psbt.addOutput({
+          address: params.fromAddress,
+          value: change,
+        });
+      }
+
+      // Sign and broadcast the rebuilt transaction
+      const txid = await this.signAndBroadcastWithKey(psbt, signingKey, params.nonce);
+      logger.info(`Rebuilt transaction successful with txid: ${txid}`);
+
+      return txid;
+
+    } catch (error) {
+      logger.error(`Error rebuilding transaction for MFA ${mfaId}:`, error);
+      // Unlock UTXOs if we selected them
+      throw error;
+    }
+  }
+
+  /**
+   * Validate that stored UTXOs are still available
+   * @param storedUtxos UTXOs from stored transaction data
+   * @returns Promise resolving to boolean indicating availability
+   */
+  private async validateStoredUtxos(storedUtxos: any[]): Promise<boolean> {
+    if (!storedUtxos || storedUtxos.length === 0) {
+      return false;
+    }
+
+    try {
+      // Check if all stored UTXOs are still unlocked
+      for (const utxo of storedUtxos) {
+        if (UtxoManager.isLocked(utxo.txid, utxo.vout)) {
+          logger.warn(`Stored UTXO ${utxo.txid}:${utxo.vout} is now locked by another transaction`);
+          return false;
+        }
+      }
+
+      // Additional validation: check if UTXOs still exist on blockchain
+      // This is a simplified check - in production you might want to verify against the blockchain
+      logger.debug(`All ${storedUtxos.length} stored UTXOs appear to be available`);
+      return true;
+
+    } catch (error) {
+      logger.error(`Error validating stored UTXOs:`, error);
+      return false;
     }
   }
 
@@ -675,31 +983,8 @@ class BitcoinTransactionBuilder {
    */
   public cleanup(): void {
     this.txCache.clear();
-  }
-
-  /**
-   * Execute a function with retry logic and exponential backoff
-   * @param fn Function to execute
-   * @param maxRetries Maximum number of retry attempts
-   * @returns Promise resolving to a function result
-   */
-  private async executeWithRetry<T>(fn: () => Promise<T>, maxRetries: number = 3): Promise<T> {
-    for (let attempt = 1; attempt <= maxRetries; attempt++) {
-      try {
-        return await fn();
-      } catch (error) {
-        if (attempt === maxRetries) {
-          throw error;
-        }
-
-        // Exponential backoff
-        const delay = Math.pow(2, attempt) * 1000;
-        await new Promise((resolve) => setTimeout(resolve, delay));
-
-        logger.warn(`Attempt ${attempt} failed, retrying in ${delay}ms:`, error);
-      }
-    }
-    throw new Error("Max retries exceeded");
+    // Reset MFA manager for next transaction
+    this.mfaManager = null;
   }
 }
 
@@ -721,6 +1006,7 @@ export async function execBtcPrincipalTransaction(tx: CrossChainTx): Promise<str
         amount: Number(tx.amount),
         actualAmount: Number(tx.amount),
         dustThreshold: btcConfig.DUST_THRESHOLD,
+        nonce: tx.nonce, // Pass nonce for MFA recovery
       });
     } finally {
       builder.cleanup();
@@ -746,6 +1032,7 @@ export async function execBtcRewardTransaction(tx: CrossChainTx): Promise<string
         amount: Number(tx.amount),
         actualAmount: Number(tx.amount),
         dustThreshold: btcConfig.DUST_THRESHOLD,
+        nonce: tx.nonce, // Pass nonce for MFA recovery
       });
     } finally {
       builder.cleanup();

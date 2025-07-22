@@ -114,5 +114,34 @@ CREATE TABLE `t_scanned_imua_blocks` (
     `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Table: bitcoin_mfa_attempts
+-- Purpose: Stores MFA attempt information for CubeSigner Bitcoin transactions
+DROP TABLE IF EXISTS `bitcoin_mfa_attempts`;
+CREATE TABLE `bitcoin_mfa_attempts` (
+    `id` INT AUTO_INCREMENT PRIMARY KEY,
+    `nonce` BIGINT UNSIGNED NOT NULL,
+    `mfa_id` VARCHAR(255) NOT NULL UNIQUE,
+    `status` ENUM(
+        'pending',
+        'approved',
+        'rejected',
+        'expired',
+        'broadcast_failed',
+        'broadcast_success'
+    ) NOT NULL DEFAULT 'pending',
+    `expires_at` TIMESTAMP NOT NULL,
+    `psbtHex` TEXT DEFAULT NULL COMMENT 'PSBT hex string from psbt.toHex()',
+    `transaction_data` TEXT DEFAULT NULL COMMENT 'Serialized transaction data for MFA consistency',
+    `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    -- Indexes for better query performance
+    INDEX `idx_btc_mfa_attempts_nonce_status` (`nonce`, `status`),
+    INDEX `idx_btc_mfa_attempts_mfa_id` (`mfa_id`),
+    INDEX `idx_btc_mfa_attempts_status` (`status`),
+    INDEX `idx_btc_mfa_attempts_expires_at` (`expires_at`),
+    -- Foreign key to t_withdraw_btc_txs table
+    CONSTRAINT `fk_btc_mfa_attempts_nonce` FOREIGN KEY (`nonce`) REFERENCES `t_withdraw_btc_txs`(`nonce`) ON DELETE CASCADE ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- Re-enable foreign key checks
 SET FOREIGN_KEY_CHECKS = 1;

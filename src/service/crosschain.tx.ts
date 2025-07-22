@@ -1530,8 +1530,6 @@ export class CrossChainTxSrv {
   }
 
   /**
-
-
    * Retries a failed transaction.
    * @public
    * @param {string} txId - The transaction txId

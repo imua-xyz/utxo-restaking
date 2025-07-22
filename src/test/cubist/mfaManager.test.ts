@@ -6,19 +6,18 @@ jest.mock("@cubist-labs/cubesigner-sdk");
 
 describe("MfaManager", () => {
   let mockClient: any;
-  let mockOrg: any;
   let mfaManager: MfaManager;
 
   beforeEach(() => {
-    // Create mock organization
-    mockOrg = {
-      getMfaRequest: jest.fn(),
-      mfaRequests: jest.fn(),
+    // Create mock API client
+    const mockApiClient = {
+      mfaGet: jest.fn(),
+      mfaList: jest.fn(),
     };
 
     // Create mock client
     mockClient = {
-      org: jest.fn().mockReturnValue(mockOrg),
+      apiClient: mockApiClient,
     };
 
     mfaManager = new MfaManager(mockClient);
@@ -29,76 +28,66 @@ describe("MfaManager", () => {
   });
 
   describe("getMfaRequestInfo", () => {
-    it("should return MFA request info when request exists", async () => {
+    it("should return MFA request info when request exists and is approved", async () => {
       const mockMfaId = "test-mfa-id";
-      const mockReceipt = { id: "receipt-id" } as cs.MfaRequestInfo;
+      const mockReceipt = { id: "receipt-id" };
       const mockMfaRequest = {
-        receipt: jest.fn().mockReturnValue(mockReceipt),
+        receipt: mockReceipt,
+        status: {
+          count: 1,
+          num_auth_factors: 1,
+        },
       };
 
-      mockOrg.getMfaRequest.mockResolvedValue(mockMfaRequest);
+      mockClient.apiClient.mfaGet.mockResolvedValue(mockMfaRequest);
 
-      const result = await mfaManager.getMfaRequestInfo(mockMfaId);
+      const result = await mfaManager.getMfaRequestFromApi(mockMfaId);
 
       expect(result).toEqual({
         id: mockMfaId,
         receipt: mockReceipt,
         approved: true,
+        error: undefined,
       });
-      expect(mockOrg.getMfaRequest).toHaveBeenCalledWith(mockMfaId);
+      expect(mockClient.apiClient.mfaGet).toHaveBeenCalledWith(mockMfaId);
     });
 
-    it("should handle errors when getting MFA request info", async () => {
+    it("should return MFA request info when request exists but not approved (no receipt)", async () => {
       const mockMfaId = "test-mfa-id";
-      const mockError = new Error("Network error");
+      const mockMfaRequest = {
+        receipt: undefined,
+        status: {
+          count: 1, // Even with sufficient count, without receipt it's not approved
+          num_auth_factors: 1,
+        },
+      };
 
-      mockOrg.getMfaRequest.mockRejectedValue(mockError);
+      mockClient.apiClient.mfaGet.mockResolvedValue(mockMfaRequest);
 
-      const result = await mfaManager.getMfaRequestInfo(mockMfaId);
+      const result = await mfaManager.getMfaRequestFromApi(mockMfaId);
 
       expect(result).toEqual({
         id: mockMfaId,
+        receipt: undefined,
         approved: false,
-        error: "Network error",
-      });
-    });
-  });
-
-  describe("listPendingMfaRequests", () => {
-    it("should return list of MFA requests", async () => {
-      const mockRequests = [
-        {
-          id: "mfa-1",
-          receipt: jest.fn().mockReturnValue({ id: "receipt-1" }),
-        },
-        {
-          id: "mfa-2",
-          receipt: jest.fn().mockReturnValue(null),
-        },
-      ];
-
-      mockOrg.mfaRequests.mockResolvedValue(mockRequests);
-
-      const result = await mfaManager.listPendingMfaRequests();
-
-      expect(result).toHaveLength(2);
-      expect(result[0]).toEqual({
-        id: "mfa-1",
-        receipt: { id: "receipt-1" },
-        approved: true,
-      });
-      expect(result[1]).toEqual({
-        id: "mfa-2",
-        receipt: null,
-        approved: false,
+        error: undefined,
       });
     });
 
-    it("should throw error when listing fails", async () => {
-      const mockError = new Error("API error");
-      mockOrg.mfaRequests.mockRejectedValue(mockError);
+    it("should return error when MFA request does not exist", async () => {
+      const mockMfaId = "nonexistent-id";
+      const mockError = new Error("MFA request not found");
 
-      await expect(mfaManager.listPendingMfaRequests()).rejects.toThrow("Failed to list MFA requests: API error");
+      mockClient.apiClient.mfaGet.mockRejectedValue(mockError);
+
+      const result = await mfaManager.getMfaRequestFromApi(mockMfaId);
+
+      expect(result).toEqual({
+        id: mockMfaId,
+        receipt: undefined,
+        approved: false,
+        error: "Failed to get MFA request info: MFA request not found",
+      });
     });
   });
 
@@ -106,43 +95,51 @@ describe("MfaManager", () => {
     it("should handle non-MFA response directly", async () => {
       const mockResponse = {
         mfaId: jest.fn().mockReturnValue(null),
-        data: jest.fn().mockResolvedValue("test-result"),
+        data: jest.fn().mockReturnValue("test-result"),
       };
 
       const result = await mfaManager.handleMfaResponse(mockResponse as any);
 
       expect(result).toBe("test-result");
+      expect(mockResponse.mfaId).toHaveBeenCalled();
       expect(mockResponse.data).toHaveBeenCalled();
     });
 
-    it("should handle MFA response with approval workflow", async () => {
+    it("should handle MFA response with approval", async () => {
       const mockMfaId = "test-mfa-id";
       const mockResponse = {
         mfaId: jest.fn().mockReturnValue(mockMfaId),
-        data: jest.fn().mockResolvedValue("final-result"),
+        data: jest.fn().mockReturnValue("mfa-result"),
       };
 
+      // Mock the MFA approval flow
       const mockMfaRequest = {
-        receipt: jest.fn().mockReturnValueOnce(null).mockReturnValue({ id: "receipt" }),
+        receipt: { id: "receipt-id" },
+        status: { count: 1, num_auth_factors: 1 },
       };
-
-      mockOrg.getMfaRequest.mockResolvedValue(mockMfaRequest);
-
-      // Mock the approval process - first call returns null (pending), second call returns receipt (approved)
-      jest.spyOn(mfaManager, "waitForMfaApproval").mockResolvedValue({ id: "receipt" } as any);
+      mockClient.apiClient.mfaGet.mockResolvedValue(mockMfaRequest);
 
       const result = await mfaManager.handleMfaResponse(mockResponse as any);
 
-      expect(result).toBe("final-result");
-      expect(mockResponse.data).toHaveBeenCalled();
+      expect(result).toEqual({ id: "receipt-id" });
     });
   });
 
   describe("isMfaEnabled", () => {
-    it("should return MFA configuration status", () => {
-      // This test depends on the actual config, which might be mocked in a real test environment
-      const enabled = MfaManager.isMfaEnabled();
-      expect(typeof enabled).toBe("boolean");
+    it("should return true and log deprecation warning", () => {
+      const consoleSpy = jest.spyOn(console, "warn").mockImplementation();
+
+      const result = MfaManager.isMfaEnabled();
+
+      expect(result).toBe(true);
+      expect(consoleSpy).toHaveBeenCalled();
+
+      consoleSpy.mockRestore();
     });
   });
+
+  // Note: Following monitoring methods have been removed from MfaManager:
+  // - getMfaStatistics (now available via API routes)
+  // - cleanupExpiredAttempts (now available via API routes)
+  // - cancelMfaRequest (monitoring functionality removed)
 });
