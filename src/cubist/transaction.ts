@@ -2,12 +2,7 @@
 
 import * as bc from "bitcoinjs-lib";
 import * as ecc from "@bitcoin-js/tiny-secp256k1-asmjs";
-import {
-  getNetworkFromAddress,
-  estimateFee,
-  type Utxo,
-  addInputBasedOnAddressType,
-} from "../utils/sigutil";
+import { getNetworkFromAddress, estimateFee, type Utxo, addInputBasedOnAddressType } from "../utils/sigutil";
 import { getFeeRate, getUtxos, postTransaction, getTransactionDetails } from "../network/network";
 import { transferConfig, cubeSignerConfig, btcConfig } from "../config/config";
 import { createCubeSignerClient } from "./csClient";
@@ -87,11 +82,11 @@ async function initializeCubeSignerWithMfa(fromAddress: string): Promise<{
     const mfaManager = new MfaManager(client);
 
     logger.info(`CubeSigner connectivity validated and MFA manager initialized for address: ${fromAddress}`);
-    
+
     return {
       signingKey,
       mfaManager,
-      client
+      client,
     };
   } catch (error) {
     logger.error(`CubeSigner initialization failed for address ${fromAddress}:`, error);
@@ -300,7 +295,7 @@ class BitcoinTransactionBuilder {
 
       // Step 1: Initialize CubeSigner and MFA manager (single initialization)
       const { signingKey, mfaManager } = await initializeCubeSignerWithMfa(fromAddress);
-      
+
       // Set MFA manager on class instance for later use
       this.mfaManager = mfaManager;
 
@@ -315,7 +310,6 @@ class BitcoinTransactionBuilder {
       // Step 3: No active MFA found, proceed with new transaction
       logger.debug(`No active MFA found for nonce ${nonce}, proceeding with new transaction`);
       return await this.buildNewTransaction(params, signingKey);
-
     } catch (error) {
       logger.error("Transaction building failed:", error);
       throw error;
@@ -370,7 +364,6 @@ class BitcoinTransactionBuilder {
       // UtxoManager.markUtxosAsSpent(selectedUtxos);
       logger.info(`New transaction successful with txid: ${txid}`);
       return txid;
-
     } catch (error) {
       // Transaction failed - unlock UTXOs, so they can be used by other transactions
       if (selectedUtxos.length > 0) {
@@ -677,7 +670,6 @@ class BitcoinTransactionBuilder {
     }
   }
 
-
   /**
    * Sign and broadcast transaction with pre-validated signing key and MFA support
    * @param psbt PSBT instance to sign
@@ -698,18 +690,18 @@ class BitcoinTransactionBuilder {
       // Broadcast transaction
       const txid = await postTransaction(this.baseUrl, signedTx);
       logger.info(`broadcast btc transaction successful. txid: ${txid}`);
-      
+
       // Update MFA status to reflect successful broadcast
       // Find the MFA attempt to get the MFA ID for status update
       const mfaAttempt = await this.mfaManager.findActiveMfaAttempt(nonce);
       if (mfaAttempt) {
         await this.mfaManager.updateMfaStatus(mfaAttempt.mfa_id, MfaStatus.BROADCAST_SUCCESS);
       }
-      
+
       return txid;
     } catch (error) {
       logger.error("Error in signAndBroadcastWithKey:", error);
-      
+
       // Update MFA status to reflect broadcast failure if MFA was involved
       try {
         if (this.mfaManager) {
@@ -721,7 +713,7 @@ class BitcoinTransactionBuilder {
       } catch (statusError) {
         logger.warn("Failed to update MFA status after broadcast error:", statusError);
       }
-      
+
       throw error;
     }
   }
@@ -738,7 +730,7 @@ class BitcoinTransactionBuilder {
     activeMfa: any,
     mfaManager: MfaManager,
     signingKey: any,
-    params: TransactionParams
+    params: TransactionParams,
   ): Promise<string> {
     const { mfa_id: mfaId, status, nonce, expires_at: dbExpiresAt } = activeMfa;
 
@@ -746,14 +738,10 @@ class BitcoinTransactionBuilder {
     const now = new Date();
     const expiresAt = new Date(dbExpiresAt);
     if (now > expiresAt) {
-      logger.error(
-        `MFA ${mfaId} has expired (DB: ${expiresAt.toISOString()}), ending current processing`,
-      );
+      logger.error(`MFA ${mfaId} has expired (DB: ${expiresAt.toISOString()}), ending current processing`);
       // Update database status to expired
       await mfaManager.updateMfaStatus(mfaId, "expired" as any);
-      throw new Error(
-        `MFA ${mfaId} has expired, will retry on next nonce polling`,
-      );
+      throw new Error(`MFA ${mfaId} has expired, will retry on next nonce polling`);
     }
 
     // Step 2: Check actual MFA status from CubeSigner API
@@ -762,9 +750,7 @@ class BitcoinTransactionBuilder {
 
       // Check if MFA has been approved in CubeSigner
       if (mfaRequest.approved && mfaRequest.receipt) {
-        logger.info(
-          `MFA ${mfaId} is approved in CubeSigner, updating database and completing transaction`,
-        );
+        logger.info(`MFA ${mfaId} is approved in CubeSigner, updating database and completing transaction`);
         // Update database status to approved
         await mfaManager.updateMfaStatus(mfaId, "approved" as any);
         return await this.completeApprovedMfaTransaction(activeMfa, mfaManager, signingKey, params);
@@ -780,7 +766,6 @@ class BitcoinTransactionBuilder {
       // Continue waiting for approval
       logger.info(`MFA ${mfaId} still pending, continuing to wait for approval`);
       return await this.continueWaitingForMfa(activeMfa, mfaManager, signingKey, params);
-
     } catch (error) {
       logger.error(`Error checking MFA status for ${mfaId}:`, error);
       await mfaManager.updateMfaStatus(mfaId, "broadcast_failed" as any);
@@ -800,7 +785,7 @@ class BitcoinTransactionBuilder {
     activeMfa: any,
     mfaManager: MfaManager,
     signingKey: any,
-    params: TransactionParams
+    params: TransactionParams,
   ): Promise<string> {
     const { mfa_id: mfaId, psbtHex, transaction_data } = activeMfa;
 
@@ -836,7 +821,6 @@ class BitcoinTransactionBuilder {
       await mfaManager.updateMfaStatus(mfaId, "broadcast_success" as any);
 
       return txid;
-
     } catch (error) {
       logger.error(`Error completing approved MFA transaction ${mfaId}:`, error);
       await mfaManager.updateMfaStatus(mfaId, "broadcast_failed" as any);
@@ -856,7 +840,7 @@ class BitcoinTransactionBuilder {
     activeMfa: any,
     mfaManager: MfaManager,
     signingKey: any,
-    params: TransactionParams
+    params: TransactionParams,
   ): Promise<string> {
     const { mfa_id: mfaId, psbtHex } = activeMfa;
 
@@ -879,7 +863,6 @@ class BitcoinTransactionBuilder {
       await mfaManager.updateMfaStatus(mfaId, "broadcast_success" as any);
 
       return txid;
-
     } catch (error) {
       logger.error(`Error waiting for MFA approval ${mfaId}:`, error);
       await mfaManager.updateMfaStatus(mfaId, "broadcast_failed" as any);
@@ -899,7 +882,7 @@ class BitcoinTransactionBuilder {
     activeMfa: any,
     mfaManager: MfaManager,
     signingKey: any,
-    params: TransactionParams
+    params: TransactionParams,
   ): Promise<string> {
     const { mfa_id: mfaId } = activeMfa;
 
@@ -940,7 +923,6 @@ class BitcoinTransactionBuilder {
       logger.info(`Rebuilt transaction successful with txid: ${txid}`);
 
       return txid;
-
     } catch (error) {
       logger.error(`Error rebuilding transaction for MFA ${mfaId}:`, error);
       // Unlock UTXOs if we selected them
@@ -971,7 +953,6 @@ class BitcoinTransactionBuilder {
       // This is a simplified check - in production you might want to verify against the blockchain
       logger.debug(`All ${storedUtxos.length} stored UTXOs appear to be available`);
       return true;
-
     } catch (error) {
       logger.error(`Error validating stored UTXOs:`, error);
       return false;

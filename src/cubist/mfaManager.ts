@@ -8,22 +8,10 @@ import * as bc from "bitcoinjs-lib";
 import logger from "../utils/proxyLogger";
 import { cubeSignerConfig } from "../config/config";
 import { DBHelper } from "../utils/dbhelper";
-import {
-  MfaRequestInfo,
-  MfaConfig,
-  MfaApprovalResult,
-  MfaStatus,
-  MfaPollResult,
-} from "../types/mfa";
+import { MfaRequestInfo, MfaConfig, MfaApprovalResult, MfaStatus, MfaPollResult } from "../types/mfa";
 
 // Re-export types for backward compatibility
-export {
-  MfaRequestInfo,
-  MfaConfig,
-  MfaApprovalResult,
-  MfaStatus,
-  MfaPollResult,
-} from "../types/mfa";
+export { MfaRequestInfo, MfaConfig, MfaApprovalResult, MfaStatus, MfaPollResult } from "../types/mfa";
 
 // Database MFA attempt interface
 export interface MfaAttempt {
@@ -46,10 +34,7 @@ export class MfaManager {
     this.cubeSignerClient = client;
     this.config = {
       timeoutMs: config?.timeoutMs || cubeSignerConfig.MFA_TIMEOUT || 900000, // 15 minutes
-      pollingIntervalMs:
-        config?.pollingIntervalMs ||
-        cubeSignerConfig.MFA_POLLING_INTERVAL ||
-        10000, // 10 seconds
+      pollingIntervalMs: config?.pollingIntervalMs || cubeSignerConfig.MFA_POLLING_INTERVAL || 10000, // 10 seconds
       maxRetries: config?.maxRetries || 3,
     };
   }
@@ -57,11 +42,7 @@ export class MfaManager {
   /**
    * Wait for MFA approval with configurable timeout and polling interval
    */
-  async waitForMfaApproval(
-    mfaId: string,
-    timeoutMs?: number,
-    pollingIntervalMs?: number,
-  ): Promise<any> {
+  async waitForMfaApproval(mfaId: string, timeoutMs?: number, pollingIntervalMs?: number): Promise<any> {
     const timeout = timeoutMs || this.config.timeoutMs;
     const interval = pollingIntervalMs || this.config.pollingIntervalMs;
 
@@ -89,9 +70,7 @@ export class MfaManager {
 
           case MfaStatus.ERROR:
           case "error":
-            throw new Error(
-              `MFA request error: ${pollResult.error}. MFA ID: ${mfaId}`,
-            );
+            throw new Error(`MFA request error: ${pollResult.error}. MFA ID: ${mfaId}`);
 
           case MfaStatus.PENDING:
           case "pending":
@@ -113,10 +92,7 @@ export class MfaManager {
         retryCount++;
       } catch (error) {
         // If it's a rejection error, re-throw it immediately
-        if (
-          error instanceof Error &&
-          error.message.includes("MFA request rejected")
-        ) {
+        if (error instanceof Error && error.message.includes("MFA request rejected")) {
           throw error;
         }
 
@@ -244,13 +220,7 @@ export class MfaManager {
         VALUES (?, ?, 'pending', ?, ?, ?)
       `;
 
-      await DBHelper.queryMysql(sql, [
-        nonce.toString(),
-        mfaId,
-        expiresAt,
-        psbtHex || null,
-        transactionData || null,
-      ]);
+      await DBHelper.queryMysql(sql, [nonce.toString(), mfaId, expiresAt, psbtHex || null, transactionData || null]);
 
       logger.debug(`Created MFA attempt: ${mfaId} (nonce: ${nonce})`);
     } catch (error) {
@@ -289,9 +259,7 @@ export class MfaManager {
    * Check if MFA is enabled (deprecated - always determined by CubeSigner policies)
    */
   static isMfaEnabled(): boolean {
-    logger.warn(
-      "MfaManager.isMfaEnabled() is deprecated. MFA is determined by CubeSigner policies.",
-    );
+    logger.warn("MfaManager.isMfaEnabled() is deprecated. MFA is determined by CubeSigner policies.");
     return true; // Always return true as MFA is policy-driven
   }
 
@@ -351,9 +319,7 @@ export class MfaManager {
   private getSessionType(): string {
     // This would need to be passed from the calling context or detected
     // For now, we'll use a simple check
-    return process.env.USE_AWS_LAMBDA_ROTATION === "true"
-      ? "AWS Lambda rotation"
-      : "legacy session";
+    return process.env.USE_AWS_LAMBDA_ROTATION === "true" ? "AWS Lambda rotation" : "legacy session";
   }
 
   /**
@@ -408,7 +374,7 @@ export class MfaManager {
     nonce: bigint,
     options?: {
       onMfaRequired?: (mfaId: string) => Promise<any>;
-    }
+    },
   ): Promise<string> {
     try {
       // Construct the PSBT signing request
@@ -438,16 +404,10 @@ export class MfaManager {
       const transactionData = {
         psbtHex: psbt.toHex(),
         fromAddress: "recovery_placeholder", // This would be passed as parameter in real implementation
-        timestamp: new Date().toISOString()
+        timestamp: new Date().toISOString(),
       };
 
-      await this.createMfaAttempt(
-        nonce,
-        mfaId,
-        expiresAt,
-        psbt.toHex(),
-        JSON.stringify(transactionData)
-      );
+      await this.createMfaAttempt(nonce, mfaId, expiresAt, psbt.toHex(), JSON.stringify(transactionData));
 
       // Wait for MFA approval
       const mfaReceipt = await this.waitForMfaApproval(mfaId);
@@ -455,7 +415,7 @@ export class MfaManager {
       // Phase 2: Second call with MFA receipt to get actual signature
       logger.debug(`Phase 2: Completing signature for ${mfaId}`);
       const phase2Response = await fromKey.signPsbt(psbtSignRequest, {
-        receipts: [{ id: mfaId, confirmation: mfaReceipt.confirmation }]
+        receipts: [{ id: mfaId, confirmation: mfaReceipt.confirmation }],
       });
 
       // Extract the signed PSBT from the response
@@ -487,11 +447,7 @@ export class MfaManager {
    * @param {string} existingMfaId - Existing MFA ID from database
    * @returns {Promise<string>} - The hex-encoded signed transaction.
    */
-  async resumePsbtSigningWithExistingMfa(
-    psbt: bc.Psbt,
-    fromKey: any,
-    existingMfaId: string
-  ): Promise<string> {
+  async resumePsbtSigningWithExistingMfa(psbt: bc.Psbt, fromKey: any, existingMfaId: string): Promise<string> {
     try {
       logger.debug(`Resuming PSBT signing: ${existingMfaId}`);
 
@@ -509,7 +465,7 @@ export class MfaManager {
 
         // Phase 2: Call with existing MFA receipt
         const phase2Response = await fromKey.signPsbt(psbtSignRequest, {
-          receipts: [{ id: existingMfaId, confirmation: mfaRequest.receipt.confirmation }]
+          receipts: [{ id: existingMfaId, confirmation: mfaRequest.receipt.confirmation }],
         });
 
         const finalSignedPsbt = bc.Psbt.fromHex(phase2Response.data().psbt);
@@ -531,7 +487,7 @@ export class MfaManager {
 
         // Phase 2: Call with newly approved MFA receipt
         const phase2Response = await fromKey.signPsbt(psbtSignRequest, {
-          receipts: [{ id: existingMfaId, confirmation: mfaReceipt.confirmation }]
+          receipts: [{ id: existingMfaId, confirmation: mfaReceipt.confirmation }],
         });
 
         const finalSignedPsbt = bc.Psbt.fromHex(phase2Response.data().psbt);
@@ -544,7 +500,9 @@ export class MfaManager {
       }
     } catch (error) {
       logger.error(`PSBT signing failed for ${existingMfaId}:`, error);
-      throw new Error(`PSBT signing with existing MFA failed: ${error instanceof Error ? error.message : String(error)}`);
+      throw new Error(
+        `PSBT signing with existing MFA failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
     }
   }
 
@@ -556,7 +514,7 @@ export class MfaManager {
     mfaResponse: cs.CubeSignerResponse<T>,
     options?: {
       onMfaRequired?: (mfaId: string) => Promise<any>;
-    }
+    },
   ): Promise<T> {
     const mfaId = mfaResponse.mfaId();
 
@@ -576,11 +534,7 @@ export class MfaManager {
       }
 
       // Default MFA handling
-      const result = await this.waitForMfaApproval(
-        mfaId,
-        this.config.timeoutMs,
-        this.config.pollingIntervalMs,
-      );
+      const result = await this.waitForMfaApproval(mfaId, this.config.timeoutMs, this.config.pollingIntervalMs);
       logger.info(`MFA approved: ${mfaId}`);
       return result;
     } catch (error) {
@@ -608,7 +562,7 @@ export class MfaManager {
       };
     } catch (error) {
       const errorMessage = `Failed to get MFA request info: ${error instanceof Error ? error.message : String(error)}`;
-      
+
       return {
         id: mfaId,
         receipt: undefined,
@@ -617,5 +571,4 @@ export class MfaManager {
       };
     }
   }
-
 }

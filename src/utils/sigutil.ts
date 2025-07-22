@@ -366,7 +366,6 @@ export async function signPsbtWithEndpoint(psbt: bc.Psbt, fromKey: any): Promise
   return txFromPsbt;
 }
 
-
 /**
  * Retrieves the multisig configuration for a given Bitcoin address.
  *
