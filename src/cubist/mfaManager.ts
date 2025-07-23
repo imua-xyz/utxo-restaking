@@ -359,18 +359,51 @@ export class MfaManager {
   // These methods were previously in sigutil.ts but moved here to centralize MFA logic
 
   /**
+   * Get a signing key by material ID (e.g., Bitcoin address)
+   * This helper method demonstrates how to obtain cs.Key instances for signing
+   *
+   * @param {string} materialId - The material ID (address) of the key
+   * @param {cs.KeyType} keyType - The key type (e.g., cs.Secp256k1.Btc)
+   * @returns {Promise<cs.Key>} - The CubeSigner Key instance
+   */
+  async getSigningKey(materialId: string, keyType: cs.KeyType = cs.Secp256k1.Btc): Promise<cs.Key> {
+    const org = this.cubeSignerClient.org();
+    return await org.getKeyByMaterialId(keyType, materialId);
+  }
+
+  /**
+   * Get all available signing keys for the current session
+   * @returns {Promise<cs.Key[]>} - Array of available Key instances
+   */
+  async getAvailableKeys(): Promise<cs.Key[]> {
+    const org = this.cubeSignerClient.org();
+    return await org.keys();
+  }
+
+  /**
    * Enhanced PSBT signing with two-phase MFA support
    * Phase 1: Generate MFA ID, Phase 2: Complete signing with MFA receipt
    *
+   * Example usage:
+   * ```typescript
+   * const mfaManager = new MfaManager(cubeSignerClient);
+   *
+   * // Get signing key by address
+   * const signingKey = await mfaManager.getSigningKey("bc1qxxxxx...");
+   *
+   * // Sign PSBT with MFA
+   * const signedTxHex = await mfaManager.signPsbtWithMfa(psbt, signingKey, nonce);
+   * ```
+   *
    * @param {bc.Psbt} psbt - The PSBT to be signed.
-   * @param {any} fromKey - The key used to sign the PSBT.
+   * @param {cs.Key} fromKey - The CubeSigner Key instance used to sign the PSBT.
    * @param {bigint} nonce - Transaction nonce for MFA tracking
    * @param {object} options - Additional options for MFA handling
    * @returns {Promise<string>} - The hex-encoded signed transaction.
    */
   async signPsbtWithMfa(
     psbt: bc.Psbt,
-    fromKey: any,
+    fromKey: cs.Key,
     nonce: bigint,
     options?: {
       onMfaRequired?: (mfaId: string) => Promise<any>;
@@ -398,12 +431,14 @@ export class MfaManager {
 
       // MFA is required - store MFA attempt in database
       logger.info(`MFA required: ${mfaId}`);
-      const expiresAt = new Date(Date.now() + this.config.timeoutMs);
+
+      // Get MFA request info to use its expires_at timestamp
+      const mfaRequest = await this.cubeSignerClient!.apiClient.mfaGet(mfaId);
+      const expiresAt = new Date(mfaRequest.expires_at * 1000); // Convert Unix timestamp to Date
 
       // Store transaction data for recovery
       const transactionData = {
         psbtHex: psbt.toHex(),
-        fromAddress: "recovery_placeholder", // This would be passed as parameter in real implementation
         timestamp: new Date().toISOString(),
       };
 
@@ -414,7 +449,9 @@ export class MfaManager {
 
       // Phase 2: Second call with MFA receipt to get actual signature
       logger.debug(`Phase 2: Completing signature for ${mfaId}`);
+      const orgId = this.cubeSignerClient.org().id;
       const phase2Response = await fromKey.signPsbt(psbtSignRequest, {
+        orgId,
         receipts: [{ id: mfaId, confirmation: mfaReceipt.confirmation }],
       });
 
@@ -443,11 +480,11 @@ export class MfaManager {
    * Used when MFA has already been initiated and we're recovering from crash
    *
    * @param {bc.Psbt} psbt - The PSBT to be signed.
-   * @param {any} fromKey - The key used to sign the PSBT.
+   * @param {cs.Key} fromKey - The CubeSigner Key instance used to sign the PSBT.
    * @param {string} existingMfaId - Existing MFA ID from database
    * @returns {Promise<string>} - The hex-encoded signed transaction.
    */
-  async resumePsbtSigningWithExistingMfa(psbt: bc.Psbt, fromKey: any, existingMfaId: string): Promise<string> {
+  async resumePsbtSigningWithExistingMfa(psbt: bc.Psbt, fromKey: cs.Key, existingMfaId: string): Promise<string> {
     try {
       logger.debug(`Resuming PSBT signing: ${existingMfaId}`);
 
@@ -464,7 +501,9 @@ export class MfaManager {
         };
 
         // Phase 2: Call with existing MFA receipt
+        const orgId = this.cubeSignerClient.org().id;
         const phase2Response = await fromKey.signPsbt(psbtSignRequest, {
+          orgId,
           receipts: [{ id: existingMfaId, confirmation: mfaRequest.receipt.confirmation }],
         });
 
@@ -486,7 +525,9 @@ export class MfaManager {
         };
 
         // Phase 2: Call with newly approved MFA receipt
+        const orgId = this.cubeSignerClient.org().id;
         const phase2Response = await fromKey.signPsbt(psbtSignRequest, {
+          orgId,
           receipts: [{ id: existingMfaId, confirmation: mfaReceipt.confirmation }],
         });
 

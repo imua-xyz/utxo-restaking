@@ -1,6 +1,7 @@
 // transaction.ts
 
 import * as bc from "bitcoinjs-lib";
+import * as cs from "@cubist-labs/cubesigner-sdk";
 import * as ecc from "@bitcoin-js/tiny-secp256k1-asmjs";
 import { getNetworkFromAddress, estimateFee, type Utxo, addInputBasedOnAddressType } from "../utils/sigutil";
 import { getFeeRate, getUtxos, postTransaction, getTransactionDetails } from "../network/network";
@@ -53,9 +54,9 @@ interface TransactionCalculation {
  * @throws Error if CubeSigner is not accessible or signing key not found
  */
 async function initializeCubeSignerWithMfa(fromAddress: string): Promise<{
-  signingKey: any;
+  signingKey: cs.Key;
   mfaManager: MfaManager;
-  client: any;
+  client: cs.CubeSignerClient;
 }> {
   try {
     // Create CubeSigner client (single initialization)
@@ -323,7 +324,7 @@ class BitcoinTransactionBuilder {
    * @returns Promise resolving to transaction ID
    * @private
    */
-  private async buildNewTransaction(params: TransactionParams, signingKey: any): Promise<string> {
+  private async buildNewTransaction(params: TransactionParams, signingKey: cs.Key): Promise<string> {
     const { fromAddress, toAddress, dustThreshold, nonce } = params;
     let selectedUtxos: Utxo[] = [];
 
@@ -677,7 +678,7 @@ class BitcoinTransactionBuilder {
    * @param nonce Nonce for MFA tracking
    * @returns Promise resolving to transaction ID
    */
-  private async signAndBroadcastWithKey(psbt: bc.Psbt, signingKey: any, nonce: bigint): Promise<string> {
+  private async signAndBroadcastWithKey(psbt: bc.Psbt, signingKey: cs.Key, nonce: bigint): Promise<string> {
     try {
       // Use the already initialized MFA manager from class instance
       if (!this.mfaManager) {
@@ -729,7 +730,7 @@ class BitcoinTransactionBuilder {
   private async resumeMfaTransaction(
     activeMfa: any,
     mfaManager: MfaManager,
-    signingKey: any,
+    signingKey: cs.Key,
     params: TransactionParams,
   ): Promise<string> {
     const { mfa_id: mfaId, status, nonce, expires_at: dbExpiresAt } = activeMfa;
@@ -784,7 +785,7 @@ class BitcoinTransactionBuilder {
   private async completeApprovedMfaTransaction(
     activeMfa: any,
     mfaManager: MfaManager,
-    signingKey: any,
+    signingKey: cs.Key,
     params: TransactionParams,
   ): Promise<string> {
     const { mfa_id: mfaId, psbtHex, transaction_data } = activeMfa;
@@ -839,7 +840,7 @@ class BitcoinTransactionBuilder {
   private async continueWaitingForMfa(
     activeMfa: any,
     mfaManager: MfaManager,
-    signingKey: any,
+    signingKey: cs.Key,
     params: TransactionParams,
   ): Promise<string> {
     const { mfa_id: mfaId, psbtHex } = activeMfa;
@@ -881,7 +882,7 @@ class BitcoinTransactionBuilder {
   private async rebuildAndComplete(
     activeMfa: any,
     mfaManager: MfaManager,
-    signingKey: any,
+    signingKey: cs.Key,
     params: TransactionParams,
   ): Promise<string> {
     const { mfa_id: mfaId } = activeMfa;

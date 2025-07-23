@@ -5,100 +5,82 @@ import logger from "../utils/proxyLogger";
 import { cubeSignerConfig } from "../config/config";
 
 /**
- * Configuration options for CubeSigner client initialization
+ * Simplified CubeSigner client factory with automatic mode detection
+ * Combines singleton pattern with intelligent AWS/Legacy mode selection
  */
-export interface CubeSignerClientConfig {
-  useAwsRotation?: boolean;
-  secretArn?: string;
-  legacyToken?: string;
-}
-
-/**
- * Enhanced CubeSigner client with AWS Lambda rotation support
- */
-export class EnhancedCubeSignerClient {
-  private client: cs.CubeSignerClient | null = null;
-  private config: CubeSignerClientConfig;
-
-  constructor(config: CubeSignerClientConfig = {}) {
-    this.config = {
-      useAwsRotation: config.useAwsRotation ?? cubeSignerConfig.USE_AWS_LAMBDA_ROTATION,
-      secretArn: config.secretArn ?? cubeSignerConfig.AWS_SECRET_ARN ?? undefined,
-      legacyToken: config.legacyToken,
-    };
-  }
+export class CubeSignerClient {
+  private static instance: cs.CubeSignerClient | null = null;
 
   /**
-   * Initialize CubeSigner client
+   * Create or get singleton CubeSigner client with automatic configuration
+   * @param token - Optional legacy token override
+   * @returns Promise<CubeSignerClient | null>
    */
-  async initialize(): Promise<cs.CubeSignerClient> {
-    if (this.client) {
-      return this.client;
+  static async create(token?: string): Promise<cs.CubeSignerClient | null> {
+    if (this.instance) {
+      return this.instance;
     }
 
-    this.client = await this.createClient();
-
-    // Validate client by testing a simple operation
-    await this.validateClient(this.client);
-
-    logger.info("CubeSigner client initialized successfully", {
-      mode: this.getClientMode(),
-    });
-
-    return this.client;
-  }
-
-  private async createClient(): Promise<cs.CubeSignerClient> {
-    // AWS Lambda rotation mode (preferred for production)
-    if (this.shouldUseAwsRotation()) {
-      logger.info("Creating CubeSigner client with AWS Lambda rotation", {
-        secretArn: this.config.secretArn!.substring(0, 50) + "...",
-      });
-      return await cs.CubeSignerClient.create(new csSm.AwsSecretSessionManager(this.config.secretArn!));
-    }
-
-    // Legacy session management mode
-    logger.info("Creating CubeSigner client with legacy session management");
-    const session = this.config.legacyToken
-      ? new csFs.JsonFileSessionManager(this.config.legacyToken)
-      : csFs.defaultSignerSessionManager();
-
-    return await cs.CubeSignerClient.create(session);
-  }
-
-  private async validateClient(client: cs.CubeSignerClient): Promise<void> {
     try {
-      const org = client.org();
-      await org.keys(); // Simple test operation
-      logger.debug("Client validation successful");
+      this.instance = await this.createClient(token);
+
+      logger.info("CubeSigner client initialized successfully", {
+        mode: this.getMode(),
+      });
+
+      return this.instance;
     } catch (error) {
-      throw new Error(`Client validation failed: ${error}`);
+      logger.error("CubeSigner client creation failed", {
+        error: error instanceof Error ? error.message : String(error),
+        mode: this.getMode(),
+        useAwsRotation: cubeSignerConfig.USE_AWS_LAMBDA_ROTATION,
+        hasSecretArn: !!cubeSignerConfig.AWS_SECRET_ARN,
+      });
+      return null;
     }
   }
 
-  private shouldUseAwsRotation(): boolean {
-    return !!(this.config.useAwsRotation && this.config.secretArn);
-  }
-
-  private getClientMode(): string {
-    return this.shouldUseAwsRotation() ? "aws-lambda-rotation" : "legacy-session";
-  }
-
   /**
-   * Get the initialized client instance
+   * Reset singleton instance (useful for testing or recovery)
    */
-  getClient(): cs.CubeSignerClient {
-    if (!this.client) {
-      throw new Error("CubeSigner client not initialized. Call initialize() first.");
+  static reset(): void {
+    this.instance = null;
+  }
+
+  private static async createClient(token?: string): Promise<cs.CubeSignerClient> {
+    // AWS Lambda rotation mode (production)
+    if (cubeSignerConfig.USE_AWS_LAMBDA_ROTATION && cubeSignerConfig.AWS_SECRET_ARN) {
+      logger.info("Creating CubeSigner client with AWS Lambda rotation", {
+        secretArn: cubeSignerConfig.AWS_SECRET_ARN.substring(0, 50) + "...",
+      });
+      return cs.CubeSignerClient.create(new csSm.AwsSecretSessionManager(cubeSignerConfig.AWS_SECRET_ARN));
     }
-    return this.client;
+
+    // Legacy session mode (development)
+    logger.info("Creating CubeSigner client with legacy session management");
+    const session = token ? new csFs.JsonFileSessionManager(token) : csFs.defaultSignerSessionManager();
+
+    return cs.CubeSignerClient.create(session);
   }
 
-  /**
-   * Reset client instance for testing or recovery
-   */
-  reset(): void {
-    this.client = null;
+  private static async validateClient(client: cs.CubeSignerClient): Promise<void> {
+    const user = await client.user();
+    const org = client.org();
+
+    if (!user.user_id || !user.org_ids?.length || !(await org.enabled())) {
+      throw new Error("Invalid client configuration or organization not enabled");
+    }
+
+    logger.debug("Client validation successful", {
+      userId: user.user_id,
+      orgCount: user.org_ids.length,
+    });
+  }
+
+  private static getMode(): string {
+    return cubeSignerConfig.USE_AWS_LAMBDA_ROTATION && cubeSignerConfig.AWS_SECRET_ARN
+      ? "aws-lambda-rotation"
+      : "legacy-session";
   }
 }
 
@@ -108,20 +90,7 @@ export class EnhancedCubeSignerClient {
  * @returns CubeSigner client or null if creation fails
  */
 export async function createCubeSignerClient(token?: string | null): Promise<cs.CubeSignerClient | null> {
-  try {
-    const clientManager = new EnhancedCubeSignerClient({
-      legacyToken: token || undefined,
-    });
-
-    return await clientManager.initialize();
-  } catch (error) {
-    logger.error("Failed to create CubeSigner client", {
-      useAwsRotation: cubeSignerConfig.USE_AWS_LAMBDA_ROTATION,
-      hasSecretArn: !!cubeSignerConfig.AWS_SECRET_ARN,
-      error: error instanceof Error ? error.message : String(error),
-    });
-    return null;
-  }
+  return CubeSignerClient.create(token || undefined);
 }
 
 /**

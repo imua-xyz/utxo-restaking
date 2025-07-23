@@ -1,9 +1,4 @@
-import {
-  EnhancedCubeSignerClient,
-  CubeSignerClientConfig,
-  createCubeSignerClient,
-  validateCubeSignerClient,
-} from "../../cubist/csClient";
+import { CubeSignerClient, createCubeSignerClient, validateCubeSignerClient } from "../../cubist/csClient";
 import * as cs from "@cubist-labs/cubesigner-sdk";
 import * as csFs from "@cubist-labs/cubesigner-sdk-fs-storage";
 import * as csSm from "@cubist-labs/cubesigner-sdk-secretsmanager-storage";
@@ -41,7 +36,7 @@ describe("csClient", () => {
     });
   });
 
-  describe("EnhancedCubeSignerClient", () => {
+  describe("CubeSignerClient", () => {
     let mockClient: any;
     let mockOrg: any;
 
@@ -61,151 +56,152 @@ describe("csClient", () => {
 
       (cs.CubeSignerClient.create as jest.Mock).mockResolvedValue(mockClient);
       (csFs.defaultSignerSessionManager as jest.Mock).mockReturnValue({});
+
+      // Reset singleton instance before each test
+      CubeSignerClient.reset();
     });
 
-    describe("constructor", () => {
-      it("should initialize with default config", () => {
-        const client = new EnhancedCubeSignerClient();
-
-        expect(client).toBeInstanceOf(EnhancedCubeSignerClient);
-      });
-
-      it("should initialize with custom config", () => {
-        const config: CubeSignerClientConfig = {
-          useAwsRotation: true,
-          secretArn: "test-arn",
-          legacyToken: "test-token",
-        };
-
-        const client = new EnhancedCubeSignerClient(config);
-
-        expect(client).toBeInstanceOf(EnhancedCubeSignerClient);
-      });
-    });
-
-    describe("initialize", () => {
-      it("should initialize client successfully with legacy session", async () => {
-        const client = new EnhancedCubeSignerClient();
-        const result = await client.initialize();
+    describe("create", () => {
+      it("should create client successfully with legacy session", async () => {
+        const result = await CubeSignerClient.create();
 
         expect(result).toBe(mockClient);
         expect(cs.CubeSignerClient.create).toHaveBeenCalledWith({});
-        expect(mockOrg.keys).toHaveBeenCalled();
+        expect(mockClient.user).toHaveBeenCalled();
+        expect(mockOrg.enabled).toHaveBeenCalled();
         expect(mockedLogger.info).toHaveBeenCalledWith("CubeSigner client initialized successfully", {
           mode: "legacy-session",
         });
       });
 
-      it("should initialize client with AWS Lambda rotation", async () => {
-        const config: CubeSignerClientConfig = {
-          useAwsRotation: true,
-          secretArn: "test-secret-arn",
-        };
+      it("should create client with AWS Lambda rotation when configured", async () => {
+        // Mock AWS rotation config
+        Object.defineProperty(mockedCubeSignerConfig, "USE_AWS_LAMBDA_ROTATION", {
+          value: true,
+          configurable: true,
+        });
+        Object.defineProperty(mockedCubeSignerConfig, "AWS_SECRET_ARN", {
+          value: "test-secret-arn",
+          configurable: true,
+        });
 
         const mockSecretManager = {};
         (csSm.AwsSecretSessionManager as jest.Mock).mockReturnValue(mockSecretManager);
 
-        const client = new EnhancedCubeSignerClient(config);
-        const result = await client.initialize();
+        const result = await CubeSignerClient.create();
 
         expect(result).toBe(mockClient);
         expect(csSm.AwsSecretSessionManager).toHaveBeenCalledWith("test-secret-arn");
         expect(cs.CubeSignerClient.create).toHaveBeenCalledWith(mockSecretManager);
+        expect(mockedLogger.info).toHaveBeenCalledWith("CubeSigner client initialized successfully", {
+          mode: "aws-lambda-rotation",
+        });
       });
 
-      it("should return existing client if already initialized", async () => {
-        const client = new EnhancedCubeSignerClient();
-
+      it("should return existing client if already initialized (singleton)", async () => {
         // First call
-        const result1 = await client.initialize();
+        const result1 = await CubeSignerClient.create();
         // Second call
-        const result2 = await client.initialize();
+        const result2 = await CubeSignerClient.create();
 
         expect(result1).toBe(result2);
         expect(cs.CubeSignerClient.create).toHaveBeenCalledTimes(1);
       });
 
-      it("should fail if client validation fails", async () => {
-        mockOrg.keys.mockRejectedValue(new Error("Validation failed"));
+      it("should create client with custom token", async () => {
+        const token = "test-token";
+        const mockSession = {};
+        (csFs.JsonFileSessionManager as jest.Mock).mockReturnValue(mockSession);
 
-        const client = new EnhancedCubeSignerClient();
-
-        await expect(client.initialize()).rejects.toThrow("Client validation failed");
-      });
-    });
-
-    describe("getClient", () => {
-      it("should return initialized client", async () => {
-        const client = new EnhancedCubeSignerClient();
-        await client.initialize();
-
-        const result = client.getClient();
+        const result = await CubeSignerClient.create(token);
 
         expect(result).toBe(mockClient);
+        expect(csFs.JsonFileSessionManager).toHaveBeenCalledWith(token);
+        expect(cs.CubeSignerClient.create).toHaveBeenCalledWith(mockSession);
       });
 
-      it("should throw error if client not initialized", () => {
-        const client = new EnhancedCubeSignerClient();
+      it("should return null on error and log error", async () => {
+        (cs.CubeSignerClient.create as jest.Mock).mockRejectedValue(new Error("Creation failed"));
 
-        expect(() => client.getClient()).toThrow("CubeSigner client not initialized. Call initialize() first.");
+        const result = await CubeSignerClient.create();
+
+        expect(result).toBeNull();
+        expect(mockedLogger.error).toHaveBeenCalledWith("CubeSigner client creation failed", {
+          error: "Creation failed",
+          mode: "legacy-session",
+          useAwsRotation: false,
+          hasSecretArn: false,
+        });
+      });
+
+      it("should return null if client validation fails", async () => {
+        mockClient.user.mockResolvedValue({
+          user_id: null,
+          org_ids: [],
+        });
+
+        const result = await CubeSignerClient.create();
+
+        expect(result).toBeNull();
+        expect(mockedLogger.error).toHaveBeenCalledWith(
+          "CubeSigner client creation failed",
+          expect.objectContaining({
+            error: "Invalid client configuration or organization not enabled",
+          }),
+        );
       });
     });
 
     describe("reset", () => {
-      it("should reset client instance", async () => {
-        const client = new EnhancedCubeSignerClient();
-        await client.initialize();
+      it("should reset singleton instance", async () => {
+        // Create client
+        await CubeSignerClient.create();
+        expect(cs.CubeSignerClient.create).toHaveBeenCalledTimes(1);
 
-        client.reset();
+        // Reset and create again
+        CubeSignerClient.reset();
+        await CubeSignerClient.create();
 
-        expect(() => client.getClient()).toThrow("CubeSigner client not initialized. Call initialize() first.");
+        expect(cs.CubeSignerClient.create).toHaveBeenCalledTimes(2);
       });
     });
   });
 
   describe("createCubeSignerClient", () => {
-    let mockClient: any;
-
     beforeEach(() => {
-      mockClient = {
-        org: jest.fn().mockReturnValue({
-          keys: jest.fn().mockResolvedValue([]),
-        }),
-      };
-
-      (cs.CubeSignerClient.create as jest.Mock).mockResolvedValue(mockClient);
-      (csFs.defaultSignerSessionManager as jest.Mock).mockReturnValue({});
+      // Reset singleton instance before each test
+      CubeSignerClient.reset();
     });
 
-    it("should create client successfully", async () => {
+    it("should delegate to CubeSignerClient.create", async () => {
+      const mockClient = { test: "client" };
+      jest.spyOn(CubeSignerClient, "create").mockResolvedValue(mockClient as any);
+
       const result = await createCubeSignerClient();
 
       expect(result).toBe(mockClient);
-      expect(cs.CubeSignerClient.create).toHaveBeenCalled();
+      expect(CubeSignerClient.create).toHaveBeenCalledWith(undefined);
     });
 
-    it("should create client with legacy token", async () => {
+    it("should delegate to CubeSignerClient.create with token", async () => {
+      const mockClient = { test: "client" };
       const token = "test-token";
-      const mockSession = {};
-      (csFs.JsonFileSessionManager as jest.Mock).mockReturnValue(mockSession);
+      jest.spyOn(CubeSignerClient, "create").mockResolvedValue(mockClient as any);
 
       const result = await createCubeSignerClient(token);
 
       expect(result).toBe(mockClient);
-      expect(csFs.JsonFileSessionManager).toHaveBeenCalledWith(token);
+      expect(CubeSignerClient.create).toHaveBeenCalledWith(token);
     });
 
-    it("should return null on error and log error", async () => {
-      (cs.CubeSignerClient.create as jest.Mock).mockRejectedValue(new Error("Creation failed"));
+    it("should handle null token", async () => {
+      const mockClient = { test: "client" };
+      jest.spyOn(CubeSignerClient, "create").mockResolvedValue(mockClient as any);
 
-      const result = await createCubeSignerClient();
+      const result = await createCubeSignerClient(null);
 
-      expect(result).toBeNull();
-      expect(mockedLogger.error).toHaveBeenCalledWith("Failed to create CubeSigner client", {
-        useAwsRotation: false,
-        hasSecretArn: false,
-        error: "Creation failed",
-      });
+      expect(result).toBe(mockClient);
+      expect(CubeSignerClient.create).toHaveBeenCalledWith(undefined);
     });
   });
 
