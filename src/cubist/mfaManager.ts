@@ -8,10 +8,10 @@ import * as bc from "bitcoinjs-lib";
 import logger from "../utils/proxyLogger";
 import { cubeSignerConfig } from "../config/config";
 import { DBHelper } from "../utils/dbhelper";
-import { MfaRequestInfo, MfaConfig, MfaApprovalResult, MfaStatus, MfaPollResult } from "../types/mfa";
+import { MfaConfig, MfaApprovalResult, MfaStatus, MfaPollResult } from "../types/mfa";
 
 // Re-export types for backward compatibility
-export { MfaRequestInfo, MfaConfig, MfaApprovalResult, MfaStatus, MfaPollResult } from "../types/mfa";
+export { MfaConfig, MfaApprovalResult, MfaStatus, MfaPollResult } from "../types/mfa";
 
 // Database MFA attempt interface
 export interface MfaAttempt {
@@ -27,16 +27,24 @@ export interface MfaAttempt {
 }
 
 export class MfaManager {
-  private cubeSignerClient: cs.CubeSignerClient;
+  private _cubeSignerClient: cs.CubeSignerClient;
   private config: MfaConfig;
 
   constructor(client: cs.CubeSignerClient, config?: Partial<MfaConfig>) {
-    this.cubeSignerClient = client;
+    this._cubeSignerClient = client;
     this.config = {
       timeoutMs: config?.timeoutMs || cubeSignerConfig.MFA_TIMEOUT || 900000, // 15 minutes
       pollingIntervalMs: config?.pollingIntervalMs || cubeSignerConfig.MFA_POLLING_INTERVAL || 10000, // 10 seconds
       maxRetries: config?.maxRetries || 3,
     };
+  }
+
+  /**
+   * Get CubeSigner client for external access
+   * @returns CubeSigner client instance
+   */
+  get cubeSignerClient(): cs.CubeSignerClient {
+    return this._cubeSignerClient;
   }
 
   /**
@@ -74,9 +82,10 @@ export class MfaManager {
 
           case MfaStatus.PENDING:
           case "pending":
-            // Only log every 30th retry to reduce noise
-            if (retryCount % 30 === 0 && retryCount > 0) {
-              logger.debug(`MFA pending: ${mfaId} (${retryCount + 1} attempts)`);
+            // Log progress every 60 seconds instead of every 30 attempts
+            if (retryCount > 0 && (Date.now() - startTime) % 60000 < interval) {
+              const elapsed = Math.round((Date.now() - startTime) / 1000);
+              logger.debug(`MFA pending: ${mfaId} (${elapsed}s elapsed)`);
             }
             break;
 
@@ -114,7 +123,7 @@ export class MfaManager {
    */
   private async pollMfaStatus(mfaId: string): Promise<MfaPollResult> {
     try {
-      const mfaRequest = await this.cubeSignerClient.apiClient.mfaGet(mfaId);
+      const mfaRequest = await this._cubeSignerClient.apiClient.mfaGet(mfaId);
       // Check if MFA is approved by checking if we have a non-empty receipt
       if (!!mfaRequest.receipt) {
         return {
@@ -137,21 +146,11 @@ export class MfaManager {
   /**
    * List all pending MFA requests
    */
-  async listPendingMfaRequests(): Promise<MfaRequestInfo[]> {
+  async listPendingMfaRequests(): Promise<any[]> {
     try {
-      const requests = await this.cubeSignerClient.apiClient.mfaList();
-
-      return requests
-        .filter((req) => {
-          // Filter out approved requests (only those with non-empty receipt are truly approved)
-          return !req.receipt;
-        })
-        .map((req) => ({
-          id: req.id,
-          receipt: req.receipt,
-          approved: false,
-          error: undefined,
-        }));
+      const requests = await this._cubeSignerClient.apiClient.mfaList();
+      // Filter out approved requests (only those with non-empty receipt are truly approved)
+      return requests.filter((req) => !req.receipt);
     } catch (error) {
       logger.error(`Failed to list pending MFA requests: ${error}`);
       throw error;
@@ -333,7 +332,7 @@ export class MfaManager {
   }> {
     try {
       // Basic connectivity test
-      await this.cubeSignerClient.user();
+      await this._cubeSignerClient.user();
       return {
         status: "healthy",
         sessionType: this.getSessionType(),
@@ -367,7 +366,7 @@ export class MfaManager {
    * @returns {Promise<cs.Key>} - The CubeSigner Key instance
    */
   async getSigningKey(materialId: string, keyType: cs.KeyType = cs.Secp256k1.Btc): Promise<cs.Key> {
-    const org = this.cubeSignerClient.org();
+    const org = this._cubeSignerClient.org();
     return await org.getKeyByMaterialId(keyType, materialId);
   }
 
@@ -376,7 +375,7 @@ export class MfaManager {
    * @returns {Promise<cs.Key[]>} - Array of available Key instances
    */
   async getAvailableKeys(): Promise<cs.Key[]> {
-    const org = this.cubeSignerClient.org();
+    const org = this._cubeSignerClient.org();
     return await org.keys();
   }
 
@@ -433,7 +432,7 @@ export class MfaManager {
       logger.info(`MFA required: ${mfaId}`);
 
       // Get MFA request info to use its expires_at timestamp
-      const mfaRequest = await this.cubeSignerClient!.apiClient.mfaGet(mfaId);
+      const mfaRequest = await this._cubeSignerClient!.apiClient.mfaGet(mfaId);
       const expiresAt = new Date(mfaRequest.expires_at * 1000); // Convert Unix timestamp to Date
 
       // Store transaction data for recovery
@@ -449,7 +448,7 @@ export class MfaManager {
 
       // Phase 2: Second call with MFA receipt to get actual signature
       logger.debug(`Phase 2: Completing signature for ${mfaId}`);
-      const orgId = this.cubeSignerClient.org().id;
+      const orgId = this._cubeSignerClient.org().id;
       const phase2Response = await fromKey.signPsbt(psbtSignRequest, {
         orgId,
         receipts: [{ id: mfaId, confirmation: mfaReceipt.confirmation }],
@@ -472,78 +471,6 @@ export class MfaManager {
     } catch (error) {
       logger.error(`PSBT signing with MFA failed:`, error);
       throw new Error(`PSBT signing failed: ${error instanceof Error ? error.message : String(error)}`);
-    }
-  }
-
-  /**
-   * Resume PSBT signing for existing MFA (recovery flow)
-   * Used when MFA has already been initiated and we're recovering from crash
-   *
-   * @param {bc.Psbt} psbt - The PSBT to be signed.
-   * @param {cs.Key} fromKey - The CubeSigner Key instance used to sign the PSBT.
-   * @param {string} existingMfaId - Existing MFA ID from database
-   * @returns {Promise<string>} - The hex-encoded signed transaction.
-   */
-  async resumePsbtSigningWithExistingMfa(psbt: bc.Psbt, fromKey: cs.Key, existingMfaId: string): Promise<string> {
-    try {
-      logger.debug(`Resuming PSBT signing: ${existingMfaId}`);
-
-      // Check MFA status
-      const mfaRequest = await this.getMfaRequestFromApi(existingMfaId);
-
-      if (mfaRequest.approved && mfaRequest.receipt) {
-        // MFA already approved - use receipt to complete signing
-        logger.debug(`MFA ${existingMfaId} already approved, completing signature`);
-
-        const psbtSignRequest: cs.PsbtSignRequest = {
-          psbt: psbt.toHex(),
-          sign_all_scripts: false,
-        };
-
-        // Phase 2: Call with existing MFA receipt
-        const orgId = this.cubeSignerClient.org().id;
-        const phase2Response = await fromKey.signPsbt(psbtSignRequest, {
-          orgId,
-          receipts: [{ id: existingMfaId, confirmation: mfaRequest.receipt.confirmation }],
-        });
-
-        const finalSignedPsbt = bc.Psbt.fromHex(phase2Response.data().psbt);
-        finalSignedPsbt.finalizeAllInputs();
-
-        const txHex = finalSignedPsbt.extractTransaction().toHex();
-        logger.info(`PSBT signing resumed: ${existingMfaId}`);
-
-        return txHex;
-      } else {
-        // MFA still pending - continue waiting
-        logger.debug(`MFA ${existingMfaId} still pending, waiting for approval`);
-        const mfaReceipt = await this.waitForMfaApproval(existingMfaId);
-
-        const psbtSignRequest: cs.PsbtSignRequest = {
-          psbt: psbt.toHex(),
-          sign_all_scripts: false,
-        };
-
-        // Phase 2: Call with newly approved MFA receipt
-        const orgId = this.cubeSignerClient.org().id;
-        const phase2Response = await fromKey.signPsbt(psbtSignRequest, {
-          orgId,
-          receipts: [{ id: existingMfaId, confirmation: mfaReceipt.confirmation }],
-        });
-
-        const finalSignedPsbt = bc.Psbt.fromHex(phase2Response.data().psbt);
-        finalSignedPsbt.finalizeAllInputs();
-
-        const txHex = finalSignedPsbt.extractTransaction().toHex();
-        logger.info(`PSBT signing completed: ${existingMfaId}`);
-
-        return txHex;
-      }
-    } catch (error) {
-      logger.error(`PSBT signing failed for ${existingMfaId}:`, error);
-      throw new Error(
-        `PSBT signing with existing MFA failed: ${error instanceof Error ? error.message : String(error)}`,
-      );
     }
   }
 
@@ -586,30 +513,47 @@ export class MfaManager {
 
   /**
    * Get MFA request information from CubeSigner API
-   * This method fetches live MFA status from CubeSigner service
+   * Directly wraps CubeSigner API call
    */
-  async getMfaRequestFromApi(mfaId: string): Promise<MfaRequestInfo> {
+  async getMfaRequestFromApi(mfaId: string): Promise<any> {
+    const mfaRequest = await this._cubeSignerClient.apiClient.mfaGet(mfaId);
+    return mfaRequest;
+  }
+
+  /**
+   * Complete signature using MFA receipt and return signed transaction hex
+   * @param psbt PSBT to sign
+   * @param signingKey Signing key
+   * @param mfaId MFA ID
+   * @param receipt MFA receipt
+   * @returns Promise resolving to signed transaction hex
+   */
+  async completeSignatureWithReceipt(psbt: bc.Psbt, signingKey: cs.Key, mfaId: string, receipt: any): Promise<string> {
     try {
-      const mfaRequest = await this.cubeSignerClient.apiClient.mfaGet(mfaId);
-
-      // Check if MFA is approved - only non-empty receipt indicates true approval
-      const isApproved = !!mfaRequest.receipt;
-
-      return {
-        id: mfaId,
-        receipt: mfaRequest.receipt,
-        approved: isApproved,
-        error: undefined,
+      const psbtSignRequest: cs.PsbtSignRequest = {
+        psbt: psbt.toHex(),
+        sign_all_scripts: false,
       };
+
+      // Phase 2: Complete signing with MFA receipt
+      logger.debug(`Phase 2: Completing signature for ${mfaId} with receipt`);
+      const orgId = this._cubeSignerClient.org().id;
+      const phase2Response = await signingKey.signPsbt(psbtSignRequest, {
+        orgId,
+        receipts: [{ id: mfaId, confirmation: receipt.confirmation }],
+      });
+
+      // Extract and finalize the signed PSBT
+      const finalSignedPsbt = bc.Psbt.fromHex(phase2Response.data().psbt);
+      finalSignedPsbt.finalizeAllInputs();
+
+      const txHex = finalSignedPsbt.extractTransaction().toHex();
+      logger.info(`PSBT signing completed for MFA ${mfaId}`);
+
+      return txHex;
     } catch (error) {
-      const errorMessage = `Failed to get MFA request info: ${error instanceof Error ? error.message : String(error)}`;
-
-      return {
-        id: mfaId,
-        receipt: undefined,
-        approved: false,
-        error: errorMessage,
-      };
+      logger.error(`Error in completeSignatureWithReceipt for MFA ${mfaId}:`, error);
+      throw new Error(`Signature completion failed: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
 }

@@ -2,13 +2,6 @@
  * MFA related type definitions for CubeSigner integration
  */
 
-export interface MfaRequestInfo {
-  id: string; // MFA request ID
-  receipt?: any; // Approval receipt
-  approved: boolean; // Whether approved
-  error?: string; // Error message if any
-}
-
 export interface MfaConfig {
   timeoutMs: number; // MFA approval timeout in milliseconds
   pollingIntervalMs: number; // Polling interval in milliseconds

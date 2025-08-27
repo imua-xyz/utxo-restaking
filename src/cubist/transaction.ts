@@ -265,7 +265,6 @@ class BitcoinTransactionBuilder {
   }
 
   /**
-
    * Get current network fee rate
    * getFeeRate has default value, so we can safely call it without additional fallback
    * @returns Promise resolving to current fee rate
@@ -302,10 +301,9 @@ class BitcoinTransactionBuilder {
 
       // Step 2: Check for MFA recovery
       const activeMfa = await mfaManager.findActiveMfaAttempt(nonce);
-
       if (activeMfa) {
         logger.info(`Found active MFA for nonce ${nonce}, resuming MFA flow`);
-        return await this.resumeMfaTransaction(activeMfa, mfaManager, signingKey, params);
+        return await this.resumeMfaFlow(activeMfa, mfaManager, signingKey, params);
       }
 
       // Step 3: No active MFA found, proceed with new transaction
@@ -361,8 +359,6 @@ class BitcoinTransactionBuilder {
       const txid = await this.signAndBroadcastWithKey(psbt, signingKey, nonce);
 
       // If we get here, transaction was successful (we have txid)
-      // Mark UTXOs as spent - they are now consumed by the blockchain
-      // UtxoManager.markUtxosAsSpent(selectedUtxos);
       logger.info(`New transaction successful with txid: ${txid}`);
       return txid;
     } catch (error) {
@@ -461,8 +457,20 @@ class BitcoinTransactionBuilder {
     feeRate: number,
     dustThreshold: number,
   ): Promise<ProcessedUtxos> {
-    // Sort UTXOs by value in descending order for efficient selection
-    const sortedUtxos = availableUtxos.sort((a, b) => b.value - a.value);
+    // 🔧 OPTIMIZATION: Enhanced retry strategy with exponential backoff
+    const MAX_RETRY_ATTEMPTS = 5;
+    const BASE_RETRY_DELAY_MS = 50; // Base delay: 50ms
+    let retryCount = 0;
+
+    // 🔧 OPTIMIZATION: Multiple sorting strategies for better UTXO distribution
+    const sortingStrategies = [
+      (a: Utxo, b: Utxo) => b.value - a.value, // Largest first (default)
+      (a: Utxo, b: Utxo) => a.value - b.value, // Smallest first
+      () => Math.random() - 0.5, // Random order
+    ];
+
+    let currentStrategy = 0;
+    let sortedUtxos = availableUtxos.sort(sortingStrategies[currentStrategy]);
 
     // Strategy 1: Try to find a single UTXO that covers the amount + estimated fee
     const singleUtxoFee = await estimateFee(1, feeRate);
@@ -510,71 +518,108 @@ class BitcoinTransactionBuilder {
       }
     }
 
-    // Strategy 2: Multiple UTXOs selection first, then atomic locking
-    let candidateUtxos: Utxo[] = [];
-    let totalAmount = 0;
+    // Strategy 2: Multiple UTXOs selection with retry limit
+    while (retryCount < MAX_RETRY_ATTEMPTS) {
+      let candidateUtxos: Utxo[] = [];
+      let totalAmount = 0;
+      let foundValidTransaction = false;
 
-    for (const utxo of sortedUtxos) {
-      // Skip already locked UTXOs
-      if (UtxoManager.isLocked(utxo.txid, utxo.vout)) {
-        continue;
+      for (const utxo of sortedUtxos) {
+        // Skip already locked UTXOs
+        if (UtxoManager.isLocked(utxo.txid, utxo.vout)) {
+          continue;
+        }
+
+        candidateUtxos.push(utxo);
+        totalAmount += utxo.value;
+
+        // Calculate fee for current UTXO count
+        const estimatedFee = await estimateFee(candidateUtxos.length, feeRate);
+        const availableAfterFee = totalAmount - estimatedFee;
+
+        // Check if we have enough funds
+        if (availableAfterFee > 0) {
+          let actualAmount = targetAmount;
+          let change = totalAmount - actualAmount - estimatedFee;
+
+          // Handle edge case: if targetAmount >= availableAfterFee
+          if (targetAmount >= availableAfterFee) {
+            actualAmount = availableAfterFee;
+            change = 0;
+            if (actualAmount < dustThreshold) {
+              // Not enough even for dust threshold, continue to next UTXO
+              continue;
+            }
+          }
+          // Handle edge case: if change < dustThreshold, add change to actualAmount
+          else if (change > 0 && change < dustThreshold) {
+            actualAmount += change;
+            change = 0;
+            logger.info(`Multiple UTXOs: Change below dust threshold, adding to recipient amount`);
+          }
+
+          // Validate that we have a valid transaction
+          if (actualAmount >= dustThreshold && totalAmount === actualAmount + change + estimatedFee) {
+            // Now try to lock all selected UTXOs atomically
+            if (UtxoManager.lockUtxos(candidateUtxos)) {
+              logger.info(
+                `Selected and locked ${candidateUtxos.length} UTXOs - Target: ${targetAmount}, Actual: ${actualAmount}, Total: ${totalAmount}, Fee: ${estimatedFee}, Change: ${change}`,
+              );
+              return {
+                selectedUtxos: candidateUtxos,
+                totalAmount,
+                calculatedFee: estimatedFee,
+                actualAmount,
+                change,
+              };
+            } else {
+              // 🔧 OPTIMIZATION: UTXOs were locked by other transactions
+              foundValidTransaction = true;
+              break; // Break inner loop to retry with fresh UTXO state
+            }
+          }
+        }
       }
 
-      candidateUtxos.push(utxo);
-      totalAmount += utxo.value;
+      // If we found a valid transaction but failed to lock, retry with different strategy
+      if (foundValidTransaction) {
+        retryCount++;
+        if (retryCount < MAX_RETRY_ATTEMPTS) {
+          // 🔧 OPTIMIZATION: Exponential backoff with jitter
+          const delayMs = BASE_RETRY_DELAY_MS * Math.pow(2, retryCount - 1) + Math.random() * 50;
+          logger.warn(
+            `Failed to lock selected UTXOs, retrying (${retryCount}/${MAX_RETRY_ATTEMPTS}) after ${delayMs.toFixed(0)}ms delay`,
+          );
 
-      // Calculate fee for current UTXO count
-      const estimatedFee = await estimateFee(candidateUtxos.length, feeRate);
-      const availableAfterFee = totalAmount - estimatedFee;
-      // Check if we have enough funds
-      if (availableAfterFee > 0) {
-        let actualAmount = targetAmount;
-        let change = totalAmount - actualAmount - estimatedFee;
+          // 🔧 OPTIMIZATION: Switch sorting strategy on retry
+          currentStrategy = (currentStrategy + 1) % sortingStrategies.length;
+          sortedUtxos = availableUtxos.sort(sortingStrategies[currentStrategy]);
+          logger.debug(`Switching to sorting strategy ${currentStrategy} for retry`);
 
-        // Handle edge case: if targetAmount >= availableAfterFee
-        if (targetAmount >= availableAfterFee) {
-          actualAmount = availableAfterFee;
-          change = 0;
-          if (actualAmount < dustThreshold) {
-            // Not enough even for dust threshold, continue to next UTXO
-            continue;
-          }
+          await new Promise((resolve) => setTimeout(resolve, delayMs));
+          continue; // Retry the while loop
         }
-        // Handle edge case: if change < dustThreshold, add change to actualAmount
-        else if (change > 0 && change < dustThreshold) {
-          actualAmount += change;
-          change = 0;
-          logger.info(`Multiple UTXOs: Change below dust threshold, adding to recipient amount`);
-        }
-        // Validate that we have a valid transaction
-        if (actualAmount >= dustThreshold && totalAmount === actualAmount + change + estimatedFee) {
-          // Now try to lock all selected UTXOs atomically
-          if (UtxoManager.lockUtxos(candidateUtxos)) {
-            logger.info(
-              `Selected and locked ${candidateUtxos.length} UTXOs - Target: ${targetAmount}, Actual: ${actualAmount}, Total: ${totalAmount}, Fee: ${estimatedFee}, Change: ${change}`,
-            );
-            return {
-              selectedUtxos: candidateUtxos,
-              totalAmount,
-              calculatedFee: estimatedFee,
-              actualAmount,
-              change,
-            };
-          } else {
-            // Some UTXOs were locked by other transactions, restart the selection process
-            logger.warn("Failed to lock selected UTXOs, restarting selection process");
-            candidateUtxos = [];
-            totalAmount = 0;
-            // Restart the loop to select new UTXOs
-            continue;
-          }
-        }
+      } else {
+        // No valid transaction found with available UTXOs
+        break;
       }
     }
-    // If we reach here, insufficient funds
-    const finalFee = candidateUtxos.length > 0 ? await estimateFee(candidateUtxos.length, feeRate) : 0;
+
+    // 🔧 OPTIMIZATION: If we reach here, either insufficient funds or max retries exceeded
+    if (retryCount >= MAX_RETRY_ATTEMPTS) {
+      throw new Error(
+        `Failed to select and lock UTXOs after ${MAX_RETRY_ATTEMPTS} attempts. High contention detected - please retry later.`,
+      );
+    }
+
+    // Calculate total available funds for error message
+    const totalAvailable = sortedUtxos
+      .filter((utxo) => !UtxoManager.isLocked(utxo.txid, utxo.vout))
+      .reduce((sum, utxo) => sum + utxo.value, 0);
+    const estimatedFeeForError = await estimateFee(1, feeRate); // Minimum fee estimate
+
     throw new Error(
-      `Insufficient funds! Available: ${totalAmount}, Needed: ${targetAmount + finalFee}, Fee: ${finalFee}, Dust threshold: ${dustThreshold}`,
+      `Insufficient funds! Available: ${totalAvailable}, Needed: ${targetAmount + estimatedFeeForError}, Estimated Fee: ${estimatedFeeForError}, Dust threshold: ${dustThreshold}`,
     );
   }
 
@@ -727,7 +772,7 @@ class BitcoinTransactionBuilder {
    * @param params Transaction parameters
    * @returns Promise resolving to transaction ID
    */
-  private async resumeMfaTransaction(
+  private async resumeMfaFlow(
     activeMfa: any,
     mfaManager: MfaManager,
     signingKey: cs.Key,
@@ -740,7 +785,6 @@ class BitcoinTransactionBuilder {
     const expiresAt = new Date(dbExpiresAt);
     if (now > expiresAt) {
       logger.error(`MFA ${mfaId} has expired (DB: ${expiresAt.toISOString()}), ending current processing`);
-      // Update database status to expired
       await mfaManager.updateMfaStatus(mfaId, "expired" as any);
       throw new Error(`MFA ${mfaId} has expired, will retry on next nonce polling`);
     }
@@ -748,185 +792,136 @@ class BitcoinTransactionBuilder {
     // Step 2: Check actual MFA status from CubeSigner API
     try {
       const mfaRequest = await mfaManager.getMfaRequestFromApi(mfaId);
-
-      // Check if MFA has been approved in CubeSigner
-      if (mfaRequest.approved && mfaRequest.receipt) {
-        logger.info(`MFA ${mfaId} is approved in CubeSigner, updating database and completing transaction`);
-        // Update database status to approved
+      if (mfaRequest.receipt) {
+        //mfa approved
+        logger.info(`MFA ${mfaId} is approved in CubeSigner, completing transaction`);
         await mfaManager.updateMfaStatus(mfaId, "approved" as any);
-        return await this.completeApprovedMfaTransaction(activeMfa, mfaManager, signingKey, params);
+        return await this.completeApprovedMfa(activeMfa, mfaManager, signingKey, mfaRequest);
       }
 
-      // Check CubeSigner expiration time
-      if (mfaRequest.error) {
-        logger.error(`CubeSigner MFA error for ${mfaId}: ${mfaRequest.error}`);
-        await mfaManager.updateMfaStatus(mfaId, "broadcast_failed" as any);
-        throw new Error(`CubeSigner MFA error: ${mfaRequest.error}`);
+      // Check if MFA has expired in CubeSigner
+      const cubeSignerExpiresAt = new Date(mfaRequest.expires_at * 1000);
+      if (now > cubeSignerExpiresAt) {
+        logger.error(`MFA ${mfaId} has expired in CubeSigner (${cubeSignerExpiresAt.toISOString()})`);
+        await mfaManager.updateMfaStatus(mfaId, "expired" as any);
+        throw new Error(`MFA ${mfaId} has expired in CubeSigner, will retry on next nonce polling`);
       }
-
-      // Continue waiting for approval
-      logger.info(`MFA ${mfaId} still pending, continuing to wait for approval`);
-      return await this.continueWaitingForMfa(activeMfa, mfaManager, signingKey, params);
-    } catch (error) {
-      logger.error(`Error checking MFA status for ${mfaId}:`, error);
+    } catch (error: any) {
+      // Cannot find mfaId, set it to broadcast_failed
       await mfaManager.updateMfaStatus(mfaId, "broadcast_failed" as any);
+      logger.warn(`Failed to check MFA ${mfaId} status from CubeSigner: ${error.message}. Set to broadcast_failed.`);
       throw error;
+    }
+
+    // Step 3: Handle based on database status
+    switch (status) {
+      case "pending":
+        logger.info(`Resuming pending MFA for nonce ${nonce}, MFA ID: ${mfaId}`);
+        return await this.waitForApprovalAndSubmit(activeMfa, mfaManager, signingKey);
+
+      case "approved":
+        logger.info(`Resuming approved MFA for nonce ${nonce}, MFA ID: ${mfaId}`);
+        return await this.completeApprovedMfa(activeMfa, mfaManager, signingKey);
+
+      case "rejected":
+      case "expired":
+      case "broadcast_failed":
+        logger.error(`MFA ${mfaId} has failed status ${status}, ending current processing`);
+        throw new Error(`MFA ${mfaId} has failed status ${status}, will retry on next nonce polling`);
+
+      default:
+        throw new Error(`Unknown MFA status: ${status} for MFA ID: ${mfaId}`);
     }
   }
 
   /**
-   * Complete approved MFA transaction by reconstructing and broadcasting
+   * Complete approved MFA transaction
    * @param activeMfa Active MFA attempt from database
    * @param mfaManager MFA manager instance
    * @param signingKey Pre-validated signing key
-   * @param params Transaction parameters
+   * @param mfaInfo Optional CubeSigner MFA info (for direct completion)
    * @returns Promise resolving to transaction ID
    */
-  private async completeApprovedMfaTransaction(
+  private async completeApprovedMfa(
     activeMfa: any,
     mfaManager: MfaManager,
     signingKey: cs.Key,
-    params: TransactionParams,
-  ): Promise<string> {
-    const { mfa_id: mfaId, psbtHex, transaction_data } = activeMfa;
-
-    try {
-      if (!psbtHex) {
-        // No stored PSBT, need to rebuild (may cause inconsistency)
-        logger.warn(`No stored PSBT for MFA ${mfaId}, rebuilding transaction`);
-        return await this.rebuildAndComplete(activeMfa, mfaManager, signingKey, params);
-      }
-
-      // Restore PSBT from hex
-      const psbt = bc.Psbt.fromHex(psbtHex);
-      logger.info(`Restored PSBT for MFA ${mfaId} from stored hex`);
-
-      // Validate stored UTXOs are still available (crash recovery)
-      if (transaction_data) {
-        const transactionData = JSON.parse(transaction_data);
-        const utxosStillAvailable = await this.validateStoredUtxos(transactionData.selectedUtxos);
-        if (!utxosStillAvailable) {
-          logger.warn(`Stored UTXOs for MFA ${mfaId} no longer available, rebuilding transaction`);
-          return await this.rebuildAndComplete(activeMfa, mfaManager, signingKey, params);
-        }
-      }
-
-      // Use MFA manager to resume signing with existing MFA
-      const signedTx = await mfaManager.resumePsbtSigningWithExistingMfa(psbt, signingKey, mfaId);
-
-      // Broadcast transaction
-      const txid = await postTransaction(this.baseUrl, signedTx);
-      logger.info(`MFA recovery successful - broadcast BTC transaction with txid: ${txid}`);
-
-      // Update MFA status to broadcast success
-      await mfaManager.updateMfaStatus(mfaId, "broadcast_success" as any);
-
-      return txid;
-    } catch (error) {
-      logger.error(`Error completing approved MFA transaction ${mfaId}:`, error);
-      await mfaManager.updateMfaStatus(mfaId, "broadcast_failed" as any);
-      throw error;
-    }
-  }
-
-  /**
-   * Continue waiting for MFA approval
-   * @param activeMfa Active MFA attempt from database
-   * @param mfaManager MFA manager instance
-   * @param signingKey Pre-validated signing key
-   * @param params Transaction parameters
-   * @returns Promise resolving to transaction ID
-   */
-  private async continueWaitingForMfa(
-    activeMfa: any,
-    mfaManager: MfaManager,
-    signingKey: cs.Key,
-    params: TransactionParams,
+    mfaInfo?: any,
   ): Promise<string> {
     const { mfa_id: mfaId, psbtHex } = activeMfa;
 
     try {
       if (!psbtHex) {
-        throw new Error(`No stored PSBT for MFA ${mfaId}, cannot continue waiting`);
+        throw new Error(`No stored PSBT for MFA ${mfaId}, cannot complete signing`);
       }
 
-      // Restore PSBT from hex
+      // Restore PSBT from database
       const psbt = bc.Psbt.fromHex(psbtHex);
+      logger.info(`Restored PSBT for MFA ${mfaId} from stored hex`);
 
-      // Continue waiting for MFA approval and then sign using existing MFA
-      const signedTx = await mfaManager.resumePsbtSigningWithExistingMfa(psbt, signingKey, mfaId);
+      let signedTx: string;
+
+      if (mfaInfo && mfaInfo.receipt) {
+        // MFA already approved with receipt - complete signature directly
+        logger.info(`MFA ${mfaId} has receipt, completing signature directly`);
+        signedTx = await mfaManager.completeSignatureWithReceipt(psbt, signingKey, mfaId, mfaInfo.receipt);
+      } else {
+        // No receipt available - wait for MFA approval
+        logger.info(`MFA ${mfaId} waiting for approval`);
+        const mfaReceipt = await mfaManager.waitForMfaApproval(mfaId);
+        signedTx = await mfaManager.completeSignatureWithReceipt(psbt, signingKey, mfaId, mfaReceipt);
+      }
 
       // Broadcast transaction
       const txid = await postTransaction(this.baseUrl, signedTx);
-      logger.info(`MFA approval completed - broadcast BTC transaction with txid: ${txid}`);
+      logger.info(`MFA completion successful - broadcast BTC transaction with txid: ${txid}`);
 
       // Update MFA status to broadcast success
       await mfaManager.updateMfaStatus(mfaId, "broadcast_success" as any);
 
       return txid;
     } catch (error) {
-      logger.error(`Error waiting for MFA approval ${mfaId}:`, error);
+      logger.error(`Error completing approved MFA ${mfaId}:`, error);
       await mfaManager.updateMfaStatus(mfaId, "broadcast_failed" as any);
       throw error;
     }
   }
 
   /**
-   * Rebuild transaction when stored PSBT is unavailable
+   * Continue waiting for pending MFA approval
    * @param activeMfa Active MFA attempt from database
    * @param mfaManager MFA manager instance
    * @param signingKey Pre-validated signing key
-   * @param params Transaction parameters
    * @returns Promise resolving to transaction ID
    */
-  private async rebuildAndComplete(
-    activeMfa: any,
-    mfaManager: MfaManager,
-    signingKey: cs.Key,
-    params: TransactionParams,
-  ): Promise<string> {
-    const { mfa_id: mfaId } = activeMfa;
-
-    logger.warn(`Rebuilding transaction for MFA ${mfaId} - this may cause inconsistency`);
+  private async waitForApprovalAndSubmit(activeMfa: any, mfaManager: MfaManager, signingKey: cs.Key): Promise<string> {
+    const { mfa_id: mfaId, psbtHex } = activeMfa;
 
     try {
-      // Mark the old MFA as failed since we're rebuilding
-      await mfaManager.updateMfaStatus(mfaId, "broadcast_failed" as any);
-
-      // Rebuild the transaction with new UTXO selection
-      // This will create a new MFA request if needed
-      const calculationResult = await this.calculateTransactionParameters(params);
-      const { selectedUtxos, fee, change, actualAmount } = calculationResult;
-
-      const psbt = new bc.Psbt({ network: this.network });
-      this.initializePsbt(psbt);
-
-      // Add inputs to the transaction
-      for (const utxo of selectedUtxos) {
-        await addInputBasedOnAddressType(psbt, utxo, params.fromAddress);
+      if (!psbtHex) {
+        throw new Error(`No stored PSBT for MFA ${mfaId}, cannot continue`);
       }
 
-      psbt.addOutput({
-        address: params.toAddress,
-        value: actualAmount,
-      });
+      logger.info(`Continuing to wait for MFA approval: ${mfaId}`);
 
-      // Add change output if above dust threshold
-      if (change > params.dustThreshold) {
-        psbt.addOutput({
-          address: params.fromAddress,
-          value: change,
-        });
-      }
+      // Restore PSBT from database
+      const psbt = bc.Psbt.fromHex(psbtHex);
 
-      // Sign and broadcast the rebuilt transaction
-      const txid = await this.signAndBroadcastWithKey(psbt, signingKey, params.nonce);
-      logger.info(`Rebuilt transaction successful with txid: ${txid}`);
+      // Wait for MFA approval and complete signing
+      const mfaReceipt = await mfaManager.waitForMfaApproval(mfaId);
+      const signedTx = await mfaManager.completeSignatureWithReceipt(psbt, signingKey, mfaId, mfaReceipt);
+
+      // Broadcast transaction
+      const txid = await postTransaction(this.baseUrl, signedTx);
+      logger.info(`Pending MFA completed - broadcast BTC transaction with txid: ${txid}`);
+
+      // Update MFA status to broadcast success
+      await mfaManager.updateMfaStatus(mfaId, "broadcast_success" as any);
 
       return txid;
     } catch (error) {
-      logger.error(`Error rebuilding transaction for MFA ${mfaId}:`, error);
-      // Unlock UTXOs if we selected them
+      logger.error(`Error continuing pending MFA ${mfaId}:`, error);
+      await mfaManager.updateMfaStatus(mfaId, "broadcast_failed" as any);
       throw error;
     }
   }

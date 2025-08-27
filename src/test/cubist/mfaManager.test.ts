@@ -1,4 +1,4 @@
-import { MfaManager, MfaRequestInfo } from "../../cubist/mfaManager";
+import { MfaManager } from "../../cubist/mfaManager";
 import * as cs from "@cubist-labs/cubesigner-sdk";
 
 // Mock the CubeSigner SDK
@@ -27,12 +27,13 @@ describe("MfaManager", () => {
     jest.clearAllMocks();
   });
 
-  describe("getMfaRequestInfo", () => {
-    it("should return MFA request info when request exists and is approved", async () => {
+  describe("getMfaRequestFromApi", () => {
+    it("should return CubeSigner MFA request directly when request exists", async () => {
       const mockMfaId = "test-mfa-id";
       const mockReceipt = { id: "receipt-id" };
       const mockMfaRequest = {
         receipt: mockReceipt,
+        expires_at: 1234567890,
         status: {
           count: 1,
           num_auth_factors: 1,
@@ -43,51 +44,17 @@ describe("MfaManager", () => {
 
       const result = await mfaManager.getMfaRequestFromApi(mockMfaId);
 
-      expect(result).toEqual({
-        id: mockMfaId,
-        receipt: mockReceipt,
-        approved: true,
-        error: undefined,
-      });
+      expect(result).toEqual(mockMfaRequest);
       expect(mockClient.apiClient.mfaGet).toHaveBeenCalledWith(mockMfaId);
     });
 
-    it("should return MFA request info when request exists but not approved (no receipt)", async () => {
-      const mockMfaId = "test-mfa-id";
-      const mockMfaRequest = {
-        receipt: undefined,
-        status: {
-          count: 1, // Even with sufficient count, without receipt it's not approved
-          num_auth_factors: 1,
-        },
-      };
-
-      mockClient.apiClient.mfaGet.mockResolvedValue(mockMfaRequest);
-
-      const result = await mfaManager.getMfaRequestFromApi(mockMfaId);
-
-      expect(result).toEqual({
-        id: mockMfaId,
-        receipt: undefined,
-        approved: false,
-        error: undefined,
-      });
-    });
-
-    it("should return error when MFA request does not exist", async () => {
+    it("should throw error when MFA request does not exist", async () => {
       const mockMfaId = "nonexistent-id";
       const mockError = new Error("MFA request not found");
 
       mockClient.apiClient.mfaGet.mockRejectedValue(mockError);
 
-      const result = await mfaManager.getMfaRequestFromApi(mockMfaId);
-
-      expect(result).toEqual({
-        id: mockMfaId,
-        receipt: undefined,
-        approved: false,
-        error: "Failed to get MFA request info: MFA request not found",
-      });
+      await expect(mfaManager.getMfaRequestFromApi(mockMfaId)).rejects.toThrow("MFA request not found");
     });
   });
 
