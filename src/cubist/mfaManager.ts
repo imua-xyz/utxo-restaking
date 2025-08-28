@@ -170,7 +170,7 @@ export class MfaManager {
         SELECT id, nonce, mfa_id, status, expires_at, created_at, updated_at, psbtHex, transaction_data
         FROM bitcoin_mfa_attempts
         WHERE nonce = ? AND status IN ('pending', 'approved')
-        ORDER BY created_at DESC
+        ORDER BY created_at ASC
         LIMIT 1
       `;
 
@@ -214,6 +214,15 @@ export class MfaManager {
     transactionData?: string,
   ): Promise<void> {
     try {
+      // Check for existing active MFA attempt for this nonce
+      const existingMfa = await this.findActiveMfaAttempt(nonce);
+      if (existingMfa) {
+        logger.warn(
+          `Active MFA attempt already exists for nonce ${nonce}: ${existingMfa.mfa_id}, skipping creation of ${mfaId}`,
+        );
+        return; // Don't create duplicate MFA records for the same nonce
+      }
+
       const sql = `
         INSERT INTO bitcoin_mfa_attempts (nonce, mfa_id, status, expires_at, psbtHex, transaction_data)
         VALUES (?, ?, 'pending', ?, ?, ?)
@@ -221,7 +230,7 @@ export class MfaManager {
 
       await DBHelper.queryMysql(sql, [nonce.toString(), mfaId, expiresAt, psbtHex || null, transactionData || null]);
 
-      logger.debug(`Created MFA attempt: ${mfaId} (nonce: ${nonce})`);
+      logger.info(`Created MFA attempt: ${mfaId} for nonce ${nonce}`);
     } catch (error) {
       logger.error(`Error creating MFA attempt for nonce ${nonce}:`, error);
       throw error;

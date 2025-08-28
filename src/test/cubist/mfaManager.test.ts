@@ -1,5 +1,6 @@
 import { MfaManager } from "../../cubist/mfaManager";
 import * as cs from "@cubist-labs/cubesigner-sdk";
+import * as bc from "bitcoinjs-lib";
 
 // Mock the CubeSigner SDK
 jest.mock("@cubist-labs/cubesigner-sdk");
@@ -102,6 +103,103 @@ describe("MfaManager", () => {
       expect(consoleSpy).toHaveBeenCalled();
 
       consoleSpy.mockRestore();
+    });
+  });
+
+  describe("completeSignatureWithReceipt", () => {
+    let mockSigningKey: any;
+    let mockPsbt: any;
+
+    beforeEach(() => {
+      mockSigningKey = {
+        signPsbt: jest.fn(),
+      };
+
+      // Mock PSBT methods to avoid bitcoinjs-lib parsing
+      mockPsbt = {
+        toHex: jest.fn().mockReturnValue("mock-psbt-hex"),
+        finalizeAllInputs: jest.fn(),
+        extractTransaction: jest.fn().mockReturnValue({
+          toHex: jest.fn().mockReturnValue("signed-tx-hex"),
+        }),
+      };
+
+      // Mock bitcoinjs-lib PSBT.fromHex to avoid parsing errors
+      jest.spyOn(bc.Psbt, "fromHex").mockReturnValue(mockPsbt as any);
+
+      // Mock org method
+      mockClient.org = jest.fn().mockReturnValue({ id: "test-org-id" });
+    });
+
+    it("should complete signature successfully with valid receipt", async () => {
+      const mfaId = "test-mfa-id";
+      const receipt = { confirmation: "test-confirmation" };
+      const mockResponse = {
+        data: jest.fn().mockReturnValue({
+          psbt: "signed-psbt-hex",
+        }),
+      };
+
+      mockSigningKey.signPsbt.mockResolvedValue(mockResponse);
+
+      const result = await mfaManager.completeSignatureWithReceipt(mockPsbt, mockSigningKey, mfaId, receipt);
+
+      expect(result).toBe("signed-tx-hex");
+      expect(mockSigningKey.signPsbt).toHaveBeenCalledWith(
+        {
+          psbt: "mock-psbt-hex",
+          sign_all_scripts: false,
+        },
+        {
+          orgId: "test-org-id",
+          receipts: [{ id: mfaId, confirmation: "test-confirmation" }],
+        },
+      );
+      expect(mockPsbt.finalizeAllInputs).toHaveBeenCalled();
+    });
+
+    it("should throw error when receipt is null", async () => {
+      const mfaId = "test-mfa-id";
+      const receipt = null;
+
+      await expect(mfaManager.completeSignatureWithReceipt(mockPsbt, mockSigningKey, mfaId, receipt)).rejects.toThrow(
+        "Signature completion failed: Cannot read properties of null",
+      );
+    });
+
+    it("should throw error when receipt missing confirmation", async () => {
+      const mfaId = "test-mfa-id";
+      const receipt = { id: "receipt-id" }; // Missing confirmation
+
+      await expect(mfaManager.completeSignatureWithReceipt(mockPsbt, mockSigningKey, mfaId, receipt)).rejects.toThrow(
+        "Signature completion failed: Cannot read properties of undefined",
+      );
+    });
+
+    it("should handle signing errors with proper error classification", async () => {
+      const mfaId = "test-mfa-id";
+      const receipt = { confirmation: "test-confirmation" };
+      const signingError = new Error("Signing failed");
+
+      mockSigningKey.signPsbt.mockRejectedValue(signingError);
+
+      await expect(mfaManager.completeSignatureWithReceipt(mockPsbt, mockSigningKey, mfaId, receipt)).rejects.toThrow(
+        "Signature completion failed: Signing failed",
+      );
+    });
+
+    it("should handle invalid response from CubeSigner", async () => {
+      const mfaId = "test-mfa-id";
+      const receipt = { confirmation: "test-confirmation" };
+      const mockResponse = {
+        data: jest.fn().mockReturnValue(null), // Invalid response
+      };
+
+      mockSigningKey.signPsbt.mockResolvedValue(mockResponse);
+
+      await expect(mfaManager.completeSignatureWithReceipt(mockPsbt, mockSigningKey, mfaId, receipt)).rejects.toThrow(
+        "Signature completion failed: Cannot read properties of null",
+      );
     });
   });
 

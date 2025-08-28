@@ -352,5 +352,66 @@ describe("CrossChainTxSrv", () => {
       );
     });
   });
-  // Add more test cases for other methods...
+
+  describe("executeBtcTransaction", () => {
+    it("should route to execBtcPrincipalTransaction for VAULT_ADDRESS", async () => {
+      const tx = createMockTx({
+        fromAddress: "vault-address", // Will be mocked in btcConfig
+      });
+
+      // Mock btcConfig
+      const { btcConfig } = require("../../config/config");
+      btcConfig.VAULT_ADDRESS = "vault-address";
+      btcConfig.REWARD_VAULT_ADDRESS = "reward-vault-address";
+
+      // Mock the function to return expected txid
+      const { execBtcPrincipalTransaction } = require("../../cubist/transaction");
+      execBtcPrincipalTransaction.mockResolvedValue("test-txid");
+
+      // Execute
+      const result = await (crossChainTxSrv as any).executeBtcTransaction(tx);
+
+      // Verify
+      expect(result).toBe("test-txid");
+      expect(execBtcPrincipalTransaction).toHaveBeenCalledWith(tx);
+    });
+
+    it("should route to execBtcRewardTransaction for REWARD_VAULT_ADDRESS", async () => {
+      const tx = createMockTx({
+        fromAddress: "reward-vault-address",
+      });
+
+      // Mock btcConfig
+      const { btcConfig } = require("../../config/config");
+      btcConfig.VAULT_ADDRESS = "vault-address";
+      btcConfig.REWARD_VAULT_ADDRESS = "reward-vault-address";
+
+      // Mock the function to return expected txid
+      const { execBtcRewardTransaction } = require("../../cubist/transaction");
+      execBtcRewardTransaction.mockResolvedValue("reward-txid");
+
+      // Execute
+      const result = await (crossChainTxSrv as any).executeBtcTransaction(tx);
+
+      // Verify
+      expect(result).toBe("reward-txid");
+      expect(execBtcRewardTransaction).toHaveBeenCalledWith(tx);
+    });
+
+    it("should throw error for unknown fromAddress", async () => {
+      const tx = createMockTx({
+        fromAddress: "unknown-address",
+      });
+
+      // Mock btcConfig
+      const { btcConfig } = require("../../config/config");
+      btcConfig.VAULT_ADDRESS = "vault-address";
+      btcConfig.REWARD_VAULT_ADDRESS = "reward-vault-address";
+
+      // Execute and expect error
+      await expect((crossChainTxSrv as any).executeBtcTransaction(tx)).rejects.toThrow(
+        "Unknown fromAddress for sending BTC transaction: unknown-address",
+      );
+    });
+  });
 });

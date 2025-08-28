@@ -169,7 +169,7 @@ class UtxoManager {
         this.lockTimeouts.delete(key);
       }
     });
-    logger.info(`Marked ${utxos.length} UTXOs as spent - they are now consumed by the transaction`);
+    // UTXOs marked as spent
   }
   /**
    * Lock multiple UTXOs atomically
@@ -327,8 +327,6 @@ class BitcoinTransactionBuilder {
     let selectedUtxos: Utxo[] = [];
 
     try {
-      logger.info("Building new transaction with UTXO selection and signing");
-
       // Calculate transaction parameters with atomic UTXO locking
       const calculationResult = await this.calculateTransactionParameters(params);
       selectedUtxos = calculationResult.selectedUtxos;
@@ -358,11 +356,11 @@ class BitcoinTransactionBuilder {
       // Sign and broadcast the transaction
       const txid = await this.signAndBroadcastWithKey(psbt, signingKey, nonce);
 
-      // If we get here, transaction was successful (we have txid)
       logger.info(`New transaction successful with txid: ${txid}`);
       return txid;
     } catch (error) {
-      // Transaction failed - unlock UTXOs, so they can be used by other transactions
+      logger.error("New transaction failed:", error);
+      // Unlock UTXOs on failure
       if (selectedUtxos.length > 0) {
         logger.info("New transaction failed, unlocking selected UTXOs for reuse");
         UtxoManager.unlockUtxos(selectedUtxos);
@@ -778,180 +776,56 @@ class BitcoinTransactionBuilder {
     signingKey: cs.Key,
     params: TransactionParams,
   ): Promise<string> {
-    const { mfa_id: mfaId, status, nonce, expires_at: dbExpiresAt } = activeMfa;
+    const { mfa_id: mfaId, psbtHex, expires_at: dbExpiresAt } = activeMfa;
 
-    // Step 1: Check if MFA has expired based on database record
-    const now = new Date();
-    const expiresAt = new Date(dbExpiresAt);
-    if (now > expiresAt) {
-      logger.error(`MFA ${mfaId} has expired (DB: ${expiresAt.toISOString()}), ending current processing`);
-      await mfaManager.updateMfaStatus(mfaId, "expired" as any);
-      throw new Error(`MFA ${mfaId} has expired, will retry on next nonce polling`);
-    }
-
-    // Step 2: Check actual MFA status from CubeSigner API
     try {
-      const mfaRequest = await mfaManager.getMfaRequestFromApi(mfaId);
-      if (mfaRequest.receipt) {
-        //mfa approved
-        logger.info(`MFA ${mfaId} is approved in CubeSigner, completing transaction`);
-        await mfaManager.updateMfaStatus(mfaId, "approved" as any);
-        return await this.completeApprovedMfa(activeMfa, mfaManager, signingKey, mfaRequest);
-      }
-
-      // Check if MFA has expired in CubeSigner
-      const cubeSignerExpiresAt = new Date(mfaRequest.expires_at * 1000);
-      if (now > cubeSignerExpiresAt) {
-        logger.error(`MFA ${mfaId} has expired in CubeSigner (${cubeSignerExpiresAt.toISOString()})`);
+      // Check if MFA has expired (only database check)
+      const now = new Date();
+      const expiresAt = new Date(dbExpiresAt);
+      if (now > expiresAt) {
+        logger.error(`MFA ${mfaId} has expired (DB: ${expiresAt.toISOString()})`);
         await mfaManager.updateMfaStatus(mfaId, "expired" as any);
-        throw new Error(`MFA ${mfaId} has expired in CubeSigner, will retry on next nonce polling`);
+        throw new Error(`MFA ${mfaId} has expired, will retry on next nonce polling`);
       }
-    } catch (error: any) {
-      // Cannot find mfaId, set it to broadcast_failed
-      await mfaManager.updateMfaStatus(mfaId, "broadcast_failed" as any);
-      logger.warn(`Failed to check MFA ${mfaId} status from CubeSigner: ${error.message}. Set to broadcast_failed.`);
-      throw error;
-    }
 
-    // Step 3: Handle based on database status
-    switch (status) {
-      case "pending":
-        logger.info(`Resuming pending MFA for nonce ${nonce}, MFA ID: ${mfaId}`);
-        return await this.waitForApprovalAndSubmit(activeMfa, mfaManager, signingKey);
-
-      case "approved":
-        logger.info(`Resuming approved MFA for nonce ${nonce}, MFA ID: ${mfaId}`);
-        return await this.completeApprovedMfa(activeMfa, mfaManager, signingKey);
-
-      case "rejected":
-      case "expired":
-      case "broadcast_failed":
-        logger.error(`MFA ${mfaId} has failed status ${status}, ending current processing`);
-        throw new Error(`MFA ${mfaId} has failed status ${status}, will retry on next nonce polling`);
-
-      default:
-        throw new Error(`Unknown MFA status: ${status} for MFA ID: ${mfaId}`);
-    }
-  }
-
-  /**
-   * Complete approved MFA transaction
-   * @param activeMfa Active MFA attempt from database
-   * @param mfaManager MFA manager instance
-   * @param signingKey Pre-validated signing key
-   * @param mfaInfo Optional CubeSigner MFA info (for direct completion)
-   * @returns Promise resolving to transaction ID
-   */
-  private async completeApprovedMfa(
-    activeMfa: any,
-    mfaManager: MfaManager,
-    signingKey: cs.Key,
-    mfaInfo?: any,
-  ): Promise<string> {
-    const { mfa_id: mfaId, psbtHex } = activeMfa;
-
-    try {
       if (!psbtHex) {
-        throw new Error(`No stored PSBT for MFA ${mfaId}, cannot complete signing`);
+        throw new Error(`No stored PSBT for MFA ${mfaId}`);
       }
 
       // Restore PSBT from database
       const psbt = bc.Psbt.fromHex(psbtHex);
-      logger.info(`Restored PSBT for MFA ${mfaId} from stored hex`);
 
+      // Phase 1-2: MFA approval and signature completion
+      let mfaReceipt: any;
       let signedTx: string;
+      try {
+        // Wait for MFA approval
+        mfaReceipt = await mfaManager.waitForMfaApproval(mfaId);
 
-      if (mfaInfo && mfaInfo.receipt) {
-        // MFA already approved with receipt - complete signature directly
-        logger.info(`MFA ${mfaId} has receipt, completing signature directly`);
-        signedTx = await mfaManager.completeSignatureWithReceipt(psbt, signingKey, mfaId, mfaInfo.receipt);
-      } else {
-        // No receipt available - wait for MFA approval
-        logger.info(`MFA ${mfaId} waiting for approval`);
-        const mfaReceipt = await mfaManager.waitForMfaApproval(mfaId);
+        // Complete signature with MFA receipt
         signedTx = await mfaManager.completeSignatureWithReceipt(psbt, signingKey, mfaId, mfaReceipt);
+      } catch (error) {
+        logger.error(`MFA preparation failed for ${mfaId}:`, error);
+        throw error;
       }
 
-      // Broadcast transaction
-      const txid = await postTransaction(this.baseUrl, signedTx);
-      logger.info(`MFA completion successful - broadcast BTC transaction with txid: ${txid}`);
+      // Phase 3: Broadcast transaction
+      let txid: string;
+      try {
+        txid = await postTransaction(this.baseUrl, signedTx);
+        logger.info(`MFA completion successful - broadcast BTC transaction with txid: ${txid}`);
 
-      // Update MFA status to broadcast success
-      await mfaManager.updateMfaStatus(mfaId, "broadcast_success" as any);
-
-      return txid;
+        // Update MFA status to broadcast success
+        await mfaManager.updateMfaStatus(mfaId, "broadcast_success" as any);
+        return txid;
+      } catch (error) {
+        logger.error(`Broadcast failed for MFA ${mfaId}:`, error);
+        await mfaManager.updateMfaStatus(mfaId, "broadcast_failed" as any);
+        throw error;
+      }
     } catch (error) {
-      logger.error(`Error completing approved MFA ${mfaId}:`, error);
-      await mfaManager.updateMfaStatus(mfaId, "broadcast_failed" as any);
+      logger.error(`Error in resumeMfaFlow :`, error);
       throw error;
-    }
-  }
-
-  /**
-   * Continue waiting for pending MFA approval
-   * @param activeMfa Active MFA attempt from database
-   * @param mfaManager MFA manager instance
-   * @param signingKey Pre-validated signing key
-   * @returns Promise resolving to transaction ID
-   */
-  private async waitForApprovalAndSubmit(activeMfa: any, mfaManager: MfaManager, signingKey: cs.Key): Promise<string> {
-    const { mfa_id: mfaId, psbtHex } = activeMfa;
-
-    try {
-      if (!psbtHex) {
-        throw new Error(`No stored PSBT for MFA ${mfaId}, cannot continue`);
-      }
-
-      logger.info(`Continuing to wait for MFA approval: ${mfaId}`);
-
-      // Restore PSBT from database
-      const psbt = bc.Psbt.fromHex(psbtHex);
-
-      // Wait for MFA approval and complete signing
-      const mfaReceipt = await mfaManager.waitForMfaApproval(mfaId);
-      const signedTx = await mfaManager.completeSignatureWithReceipt(psbt, signingKey, mfaId, mfaReceipt);
-
-      // Broadcast transaction
-      const txid = await postTransaction(this.baseUrl, signedTx);
-      logger.info(`Pending MFA completed - broadcast BTC transaction with txid: ${txid}`);
-
-      // Update MFA status to broadcast success
-      await mfaManager.updateMfaStatus(mfaId, "broadcast_success" as any);
-
-      return txid;
-    } catch (error) {
-      logger.error(`Error continuing pending MFA ${mfaId}:`, error);
-      await mfaManager.updateMfaStatus(mfaId, "broadcast_failed" as any);
-      throw error;
-    }
-  }
-
-  /**
-   * Validate that stored UTXOs are still available
-   * @param storedUtxos UTXOs from stored transaction data
-   * @returns Promise resolving to boolean indicating availability
-   */
-  private async validateStoredUtxos(storedUtxos: any[]): Promise<boolean> {
-    if (!storedUtxos || storedUtxos.length === 0) {
-      return false;
-    }
-
-    try {
-      // Check if all stored UTXOs are still unlocked
-      for (const utxo of storedUtxos) {
-        if (UtxoManager.isLocked(utxo.txid, utxo.vout)) {
-          logger.warn(`Stored UTXO ${utxo.txid}:${utxo.vout} is now locked by another transaction`);
-          return false;
-        }
-      }
-
-      // Additional validation: check if UTXOs still exist on blockchain
-      // This is a simplified check - in production you might want to verify against the blockchain
-      logger.debug(`All ${storedUtxos.length} stored UTXOs appear to be available`);
-      return true;
-    } catch (error) {
-      logger.error(`Error validating stored UTXOs:`, error);
-      return false;
     }
   }
 
