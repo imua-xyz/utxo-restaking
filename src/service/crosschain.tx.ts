@@ -906,10 +906,7 @@ export class CrossChainTxSrv {
       this.logger.error("Error in sendImuaTransaction for deposit.", {
         nonce: tx.nonce,
         btcTxId: tx.txId,
-        error: {
-          message: error instanceof Error ? error.message : String(error),
-          stack: error instanceof Error ? error.stack : undefined,
-        },
+        error: error instanceof Error ? error.message : String(error),
       });
 
       throw error;
@@ -1210,12 +1207,9 @@ export class CrossChainTxSrv {
           break; // Success, exit retry loop
         } catch (error) {
           attempts++;
-          this.logger.error("Error in processSuccessfulWithdraws.", {
-            imuaTxNonce: tx.nonce,
-            attempts,
-            error: {
-              message: error instanceof Error ? error.message : String(error),
-            },
+          this.logger.error("Error in processSuccessfulWithdraws (attempt " + attempts + ")", {
+            nonce: tx.nonce,
+            error: error instanceof Error ? error.message.substring(0, 100) : String(error).substring(0, 100),
           });
           // If reached max retries, throw error
           if (attempts >= maxRetries) {
@@ -1337,9 +1331,9 @@ export class CrossChainTxSrv {
       // Fetch the current gas price from the network
       const currentGasPrice = (await this.imuaProvider.getFeeData()).gasPrice;
 
-      this.logger.info("gasEstimate and currentGasPrice for prepareAndSignImuaTransaction.", {
-        gasEstimate,
-        currentGasPrice,
+      this.logger.info("Gas info for prepareAndSignImuaTransaction", {
+        gas: gasEstimate.toString(),
+        gPrice: currentGasPrice?.toString(),
       });
       // Build the transaction object
       const txObject = {
@@ -1357,12 +1351,10 @@ export class CrossChainTxSrv {
       });
       return { txObject, signedTx };
     } catch (error) {
-      // Log the error with detailed context for troubleshooting
+      // Log the error with key details only (avoid full stack trace)
       this.logger.error("Error in prepareAndSignImuaTransaction.", {
-        error: {
-          message: error instanceof Error ? error.message : String(error),
-          stack: error instanceof Error ? error.stack : undefined,
-        },
+        error: error instanceof Error ? error.message : String(error),
+        code: (error as any)?.code || "UNKNOWN",
       });
       // Rethrow the error so the caller can handle it (retry, fail, etc.)
       throw error;

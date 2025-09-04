@@ -17,18 +17,36 @@ export class CubeSignerClient {
    * @returns Promise<CubeSignerClient | null>
    */
   static async create(token?: string): Promise<cs.CubeSignerClient | null> {
+    // Return existing instance if already initialized
     if (this.instance) {
       return this.instance;
     }
 
+    // Initialize new client
+    this.instance = await this.initializeClient(token);
+    return this.instance;
+  }
+
+  /**
+   * Internal initialization method
+   * @param token - Optional legacy token override
+   * @returns Promise<cs.CubeSignerClient | null>
+   */
+  private static async initializeClient(token?: string): Promise<cs.CubeSignerClient | null> {
     try {
-      this.instance = await this.createClient(token);
+      const client = await this.createClient(token);
+
+      // Validate client before caching
+      const isValid = await validateCubeSignerClient(client);
+      if (!isValid) {
+        throw new Error("Invalid client configuration or organization not enabled");
+      }
 
       logger.info("CubeSigner client initialized successfully", {
         mode: this.getMode(),
       });
 
-      return this.instance;
+      return client;
     } catch (error) {
       logger.error("CubeSigner client creation failed", {
         error: error instanceof Error ? error.message : String(error),
@@ -63,20 +81,6 @@ export class CubeSignerClient {
     return cs.CubeSignerClient.create(session);
   }
 
-  private static async validateClient(client: cs.CubeSignerClient): Promise<void> {
-    const user = await client.user();
-    const org = client.org();
-
-    if (!user.user_id || !user.org_ids?.length || !(await org.enabled())) {
-      throw new Error("Invalid client configuration or organization not enabled");
-    }
-
-    logger.debug("Client validation successful", {
-      userId: user.user_id,
-      orgCount: user.org_ids.length,
-    });
-  }
-
   private static getMode(): string {
     return cubeSignerConfig.USE_AWS_LAMBDA_ROTATION && cubeSignerConfig.AWS_SECRET_ARN
       ? "aws-lambda-rotation"
@@ -101,16 +105,8 @@ export async function createCubeSignerClient(token?: string | null): Promise<cs.
 export async function validateCubeSignerClient(client: cs.CubeSignerClient): Promise<boolean> {
   try {
     const user = await client.user();
-    const org = client.org();
-
     if (!user.user_id || !user.org_ids || user.org_ids.length === 0) {
       logger.warn("Invalid user configuration", { user });
-      return false;
-    }
-
-    const orgEnabled = await org.enabled();
-    if (!orgEnabled) {
-      logger.warn("Organization is not enabled");
       return false;
     }
 
@@ -128,6 +124,5 @@ export async function validateCubeSignerClient(client: cs.CubeSignerClient): Pro
   }
 }
 
-// Legacy exports for backward compatibility
+// Legacy export aliases for backward compatibility
 export const createCubeSignerClientWithDefault = createCubeSignerClient;
-export const createCubeSignerClientLegacy = createCubeSignerClient;
