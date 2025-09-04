@@ -87,6 +87,9 @@ export interface CrossChainTx {
 
   /** Optional: withdraw type: principal or reward */
   type?: string;
+
+  /** Optional: validator address for staking delegations */
+  validatorAddress?: string;
 }
 
 // Define the structure for event data

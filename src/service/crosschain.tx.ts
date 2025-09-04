@@ -622,6 +622,7 @@ export class CrossChainTxSrv {
       fee: row.fee, // Directly assign fee
       txTime: new Date(row.tx_time), // Ensure tx_time is converted to a Date object
       status: row.status, // Directly assign status
+      validatorAddress: row.validator_address || '', // Map validator_address to validatorAddress, default to empty string
     }));
   }
 
@@ -661,7 +662,7 @@ export class CrossChainTxSrv {
       nonce: Number(tx.nonce),
       clientAddress: ethers.toUtf8Bytes(tx.fromAddress),
       imuachainAddress: tx.toAddress.toLowerCase(),
-      operator: "",
+      operator: (tx.validatorAddress || "").toLowerCase(),
       amount: tx.amount,
     };
   }
