@@ -1,5 +1,4 @@
 import { btcConfig, imuaChainConfig } from "../config/config";
-import { btcConfig, imuaChainConfig } from "../config/config";
 import { createLogger } from "../utils/logger";
 import { setGlobalLogger } from "../utils/proxyLogger";
 import { getNewerConfirmedTxs, getBlockHeight, getTransactionStatus } from "../network/network";
@@ -51,6 +50,7 @@ export class MonitorBtcSrv {
       logDir: "logs/btcsrv",
       level: "info",
     });
+    setGlobalLogger(this.logger);
 
     try {
       this.validateConfig();
@@ -197,12 +197,11 @@ export class MonitorBtcSrv {
    */
   private async runMonitoring(): Promise<void> {
     try {
-      if (!this.timer) {
-        this.logger.info("🔄 MonitorBtcSrv runMonitoring loop active - watching for transactions");
-      }
-      // Clear existing timer (if any)
-      if (this.timer != null) {
+      if (this.timer) {
         clearTimeout(this.timer);
+        this.timer = null;
+      } else {
+        this.logger.info("🔄 MonitorBtcSrv runMonitoring loop active - watching for transactions");
       }
 
       // Set up a timeout timer to prevent the process from hanging indefinitely
@@ -224,7 +223,7 @@ export class MonitorBtcSrv {
       await this.monitorTransactions(btcConfig.VAULT_ADDRESS);
 
       // After the operation is complete, clear the timeout timer
-      if (this.timer != null) {
+      if (this.timer) {
         clearTimeout(this.timer);
         this.timer = null;
       }
@@ -306,10 +305,9 @@ export class MonitorBtcSrv {
         this.startFromTxId || undefined,
       );
       const currentHeight = await getBlockHeight(btcConfig.BITCOIN_RPC);
-      console.log(`debug, current height: ${currentHeight}`);
-
-      this.logger.info(`block height tip: ${currentHeight}`);
-      transactions.forEach((tx) => this.logger.info(`get tx: ${tx.txid}, with height: ${tx.status.block_height}`));
+      this.logger.info(
+        `block height tip: ${currentHeight}. Retrieved ${transactions.length} transactions for processing`,
+      );
 
       // First filter confirmed transactions with minimum confirmations
       const safelyFinalizedTxs = transactions.filter(
@@ -744,7 +742,9 @@ export class MonitorBtcSrv {
     // Check if it starts with OP_RETURN prefix
     if (!scriptPubKey.startsWith('6a')) {
       if (txid) {
-        this.logger.debug(`Invalid OP_RETURN prefix in tx ${txid}. Expected transaction format: OP_RETURN with IMUA address (20 bytes) or IMUA address + validator address (61 bytes total).`);
+        this.logger.debug(
+          `Invalid OP_RETURN prefix in tx ${txid}. Expected transaction format: OP_RETURN with IMUA address (20 bytes) or IMUA address + validator address (61 bytes total).`,
+        );
       }
       return null;
     }
@@ -752,7 +752,9 @@ export class MonitorBtcSrv {
     // Extract length byte and data
     if (scriptPubKey.length < 6) {
       if (txid) {
-        this.logger.debug(`OP_RETURN too short in tx ${txid}. Minimum required: 6 characters (OP_RETURN + length + data).`);
+        this.logger.debug(
+          `OP_RETURN too short in tx ${txid}. Minimum required: 6 characters (OP_RETURN + length + data).`,
+        );
       }
       return null;
     }
@@ -764,7 +766,9 @@ export class MonitorBtcSrv {
     // Validate data length matches declared length
     if (hexOpReturnData.length !== length * 2) {
       if (txid) {
-        this.logger.debug(`OP_RETURN data length mismatch in tx ${txid}: expected ${length * 2}, got ${hexOpReturnData.length}. Ensure the OP_RETURN data matches the declared length.`);
+        this.logger.debug(
+          `OP_RETURN data length mismatch in tx ${txid}: expected ${length * 2}, got ${hexOpReturnData.length}. Ensure the OP_RETURN data matches the declared length.`,
+        );
       }
       return null;
     }
@@ -777,7 +781,9 @@ export class MonitorBtcSrv {
       // Validate IMUA address format using ethers.isAddress
       if (!ethers.isAddress(imuachainAddressHex)) {
         if (txid) {
-          this.logger.debug(`Invalid IMUA address format in tx ${txid}: ${imuachainAddressHex}. Expected valid Ethereum address format (0x + 40 hex characters).`);
+          this.logger.debug(
+            `Invalid IMUA address format in tx ${txid}: ${imuachainAddressHex}. Expected valid Ethereum address format (0x + 40 hex characters).`,
+          );
         }
         return null;
       }
@@ -793,7 +799,9 @@ export class MonitorBtcSrv {
       // Validate IMUA address format using ethers.isAddress
       if (!ethers.isAddress(imuachainAddressHex)) {
         if (txid) {
-          this.logger.debug(`Invalid IMUA address format in tx ${txid}: ${imuachainAddressHex}. Expected valid Ethereum address format (0x + 40 hex characters).`);
+          this.logger.debug(
+            `Invalid IMUA address format in tx ${txid}: ${imuachainAddressHex}. Expected valid Ethereum address format (0x + 40 hex characters).`,
+          );
         }
         return null;
       }
@@ -801,14 +809,48 @@ export class MonitorBtcSrv {
       const validatorAddressHex = hexOpReturnData.slice(40);
 
       try {
-        // Convert validator hex to string
-        const bytes = Buffer.from(validatorAddressHex, 'hex');
-        const validatorAddress = new TextDecoder().decode(bytes);
+        // 🔧 FIX: Safe validator address decoding with proper validation
+        const bytes = Buffer.from(validatorAddressHex, "hex");
+
+        // Check if the bytes contain only printable ASCII characters (bech32 addresses should be ASCII)
+        for (let i = 0; i < bytes.length; i++) {
+          const byte = bytes[i];
+          if (byte < 32 || byte > 126) {
+            // Outside printable ASCII range
+            if (txid) {
+              this.logger.debug(
+                `Invalid validator address encoding in tx ${txid}: contains non-printable characters at position ${i}.`,
+              );
+            }
+            return {
+              imuachainAddressHex,
+              validatorAddress: "",
+            };
+          }
+        }
+
+        // Use TextDecoder with fatal flag to catch encoding errors
+        const validatorAddress = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+
+        // Additional format validation - bech32 addresses should only contain alphanumeric characters
+        if (!/^[a-zA-Z0-9]+$/.test(validatorAddress)) {
+          if (txid) {
+            this.logger.debug(
+              `Invalid validator address characters in tx ${txid}: ${validatorAddress}. Expected alphanumeric characters only.`,
+            );
+          }
+          return {
+            imuachainAddressHex,
+            validatorAddress: "",
+          };
+        }
 
         // Validate the validator address format (should be bech32 with 'im' prefix)
         if (!this.isValidValidatorAddress(validatorAddress)) {
           if (txid) {
-            this.logger.debug(`Invalid validator address format in tx ${txid}: ${validatorAddress}. Expected bech32 format with 'im' prefix (e.g., im1qfvcnh0acfywk0k5ew0ppwpev9plmrxjxa5h3da).`);
+            this.logger.debug(
+              `Invalid validator address format in tx ${txid}: ${validatorAddress}. Expected bech32 format with 'im' prefix (e.g., im1qfvcnh0acfywk0k5ew0ppwpev9plmrxjxa5h3da).`,
+            );
           }
           // Return with empty validator address when invalid
           return {
@@ -819,22 +861,26 @@ export class MonitorBtcSrv {
 
         return {
           imuachainAddressHex,
-          validatorAddress
+          validatorAddress,
         };
       } catch (error) {
         if (txid) {
-          this.logger.debug(`Error converting validator address in tx ${txid}: ${error instanceof Error ? error.message : String(error)}. Check validator address encoding.`);
+          this.logger.debug(
+            `Error decoding validator address in tx ${txid}: ${error instanceof Error ? error.message : String(error)}. Check validator address encoding and format.`,
+          );
         }
         // Return with empty validator address when conversion fails
         return {
           imuachainAddressHex,
-          validatorAddress: ''
+          validatorAddress: "",
         };
       }
     } else {
       // Unsupported format
       if (txid) {
-        this.logger.debug(`Unsupported OP_RETURN data length in tx ${txid}: ${length} bytes. Supported formats: 20 bytes (IMUA address only) or 61 bytes (IMUA address + validator address).`);
+        this.logger.debug(
+          `Unsupported OP_RETURN data length in tx ${txid}: ${length} bytes. Supported formats: 20 bytes (IMUA address only) or 61 bytes (IMUA address + validator address).`,
+        );
       }
       return null;
     }

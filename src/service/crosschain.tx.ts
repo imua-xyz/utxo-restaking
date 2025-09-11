@@ -95,14 +95,13 @@ export class CrossChainTxSrv {
     this.isProcessing = true;
 
     try {
-      if (!this.timer) {
-        this.logger.info("🔄 CrossChainTxSrv runMonitoring loop active - watching for transactions");
+      if (this.timer) {
+        clearTimeout(this.timer);
+        this.timer = null;
+      } else {
+        this.logger.info("🔄 CrossChainTxSrv runMonitoring loop active – watching for transactions");
       }
 
-      // Clear existing timer (if any)
-      if (this.timer != null) {
-        clearTimeout(this.timer);
-      }
       // Set up a timeout timer to prevent the process from hanging indefinitely
       this.timer = setTimeout(() => {
         this.logger.error("Process timeout, stopping CrossChainTxSrv monitoring...");
@@ -144,7 +143,7 @@ export class CrossChainTxSrv {
       });
 
       // After the operation is complete, clear the timeout timer
-      if (this.timer != null) {
+      if (this.timer) {
         clearTimeout(this.timer);
         this.timer = null;
       }
@@ -152,7 +151,7 @@ export class CrossChainTxSrv {
       setTimeout(this.runMonitoring.bind(this), this.okInterval);
     } catch (ex) {
       // Ensure timer is cleared even when an exception occurs
-      if (this.timer != null) {
+      if (this.timer) {
         clearTimeout(this.timer);
         this.timer = null;
       }

@@ -55,8 +55,6 @@ jest.mock("../../utils/dbhelper", () => ({
   },
 }));
 
-
-
 jest.mock("bech32", () => ({
   bech32: {
     decode: jest.fn().mockImplementation((address: string) => {
@@ -84,7 +82,9 @@ class TestableMonitorBtcSrv {
     // Check if it starts with OP_RETURN prefix
     if (!scriptPubKey.startsWith('6a')) {
       if (txid) {
-        this.logger.debug(`Invalid OP_RETURN prefix in tx ${txid}. Expected transaction format: OP_RETURN with IMUA address (20 bytes) or IMUA address + validator address (61 bytes total).`);
+        this.logger.debug(
+          `Invalid OP_RETURN prefix in tx ${txid}. Expected transaction format: OP_RETURN with IMUA address (20 bytes) or IMUA address + validator address (61 bytes total).`,
+        );
       }
       return null;
     }
@@ -92,7 +92,9 @@ class TestableMonitorBtcSrv {
     // Extract length byte and data
     if (scriptPubKey.length < 6) {
       if (txid) {
-        this.logger.debug(`OP_RETURN too short in tx ${txid}. Minimum required: 6 characters (OP_RETURN + length + data).`);
+        this.logger.debug(
+          `OP_RETURN too short in tx ${txid}. Minimum required: 6 characters (OP_RETURN + length + data).`,
+        );
       }
       return null;
     }
@@ -104,7 +106,9 @@ class TestableMonitorBtcSrv {
     // Validate data length matches declared length
     if (hexOpReturnData.length !== length * 2) {
       if (txid) {
-        this.logger.debug(`OP_RETURN data length mismatch in tx ${txid}: expected ${length * 2}, got ${hexOpReturnData.length}. Ensure the OP_RETURN data matches the declared length.`);
+        this.logger.debug(
+          `OP_RETURN data length mismatch in tx ${txid}: expected ${length * 2}, got ${hexOpReturnData.length}. Ensure the OP_RETURN data matches the declared length.`,
+        );
       }
       return null;
     }
@@ -117,7 +121,9 @@ class TestableMonitorBtcSrv {
       // Validate IMUA address format using ethers.isAddress
       if (!mockEthers.isAddress(imuachainAddressHex)) {
         if (txid) {
-          this.logger.debug(`Invalid IMUA address format in tx ${txid}: ${imuachainAddressHex}. Expected valid Ethereum address format (0x + 40 hex characters).`);
+          this.logger.debug(
+            `Invalid IMUA address format in tx ${txid}: ${imuachainAddressHex}. Expected valid Ethereum address format (0x + 40 hex characters).`,
+          );
         }
         return null;
       }
@@ -133,7 +139,9 @@ class TestableMonitorBtcSrv {
       // Validate IMUA address format using ethers.isAddress
       if (!mockEthers.isAddress(imuachainAddressHex)) {
         if (txid) {
-          this.logger.debug(`Invalid IMUA address format in tx ${txid}: ${imuachainAddressHex}. Expected valid Ethereum address format (0x + 40 hex characters).`);
+          this.logger.debug(
+            `Invalid IMUA address format in tx ${txid}: ${imuachainAddressHex}. Expected valid Ethereum address format (0x + 40 hex characters).`,
+          );
         }
         return null;
       }
@@ -142,13 +150,15 @@ class TestableMonitorBtcSrv {
 
       try {
         // Convert validator hex to string
-        const bytes = Buffer.from(validatorAddressHex, 'hex');
+        const bytes = Buffer.from(validatorAddressHex, "hex");
         const validatorAddress = new TextDecoder().decode(bytes);
 
         // Validate the validator address format (should be bech32 with 'im' prefix)
         if (!this.isValidValidatorAddress(validatorAddress)) {
           if (txid) {
-            this.logger.debug(`Invalid validator address format in tx ${txid}: ${validatorAddress}. Expected bech32 format with 'im' prefix (e.g., im1qfvcnh0acfywk0k5ew0ppwpev9plmrxjxa5h3da).`);
+            this.logger.debug(
+              `Invalid validator address format in tx ${txid}: ${validatorAddress}. Expected bech32 format with 'im' prefix (e.g., im1qfvcnh0acfywk0k5ew0ppwpev9plmrxjxa5h3da).`,
+            );
           }
           // Return with empty validator address when invalid
           return {
@@ -159,11 +169,13 @@ class TestableMonitorBtcSrv {
 
         return {
           imuachainAddressHex,
-          validatorAddress
+          validatorAddress,
         };
       } catch (error) {
         if (txid) {
-          this.logger.debug(`Error converting validator address in tx ${txid}: ${error instanceof Error ? error.message : String(error)}. Check validator address encoding.`);
+          this.logger.debug(
+            `Error converting validator address in tx ${txid}: ${error instanceof Error ? error.message : String(error)}. Check validator address encoding.`,
+          );
         }
         // Return with empty validator address when conversion fails
         return {
@@ -174,7 +186,9 @@ class TestableMonitorBtcSrv {
     } else {
       // Unsupported format
       if (txid) {
-        this.logger.debug(`Unsupported OP_RETURN data length in tx ${txid}: ${length} bytes. Supported formats: 20 bytes (IMUA address only) or 61 bytes (IMUA address + validator address).`);
+        this.logger.debug(
+          `Unsupported OP_RETURN data length in tx ${txid}: ${length} bytes. Supported formats: 20 bytes (IMUA address only) or 61 bytes (IMUA address + validator address).`,
+        );
       }
       return null;
     }
@@ -298,7 +312,9 @@ describe("MonitorBtcSrv", () => {
 
     test("should return empty validator address for invalid validator address in extended format", () => {
       const imuaAddress = "70997970C51812dc3A010C7d01b50e0d17dc79C8";
-      const invalidValidatorBytes = Buffer.from("invalid-validator-addr-format", "utf-8").toString("hex").padEnd(82, "0");
+      const invalidValidatorBytes = Buffer.from("invalid-validator-addr-format", "utf-8")
+        .toString("hex")
+        .padEnd(82, "0");
       const scriptPubKey = `6a3d${imuaAddress}${invalidValidatorBytes}`;
 
       const result = monitor.testParseOpReturnDataInline(scriptPubKey, "test-tx");

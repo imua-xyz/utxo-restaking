@@ -585,14 +585,14 @@ class BitcoinTransactionBuilder {
         if (retryCount < MAX_RETRY_ATTEMPTS) {
           // 🔧 OPTIMIZATION: Exponential backoff with jitter
           const delayMs = BASE_RETRY_DELAY_MS * Math.pow(2, retryCount - 1) + Math.random() * 50;
-          logger.warn(
-            `Failed to lock selected UTXOs, retrying (${retryCount}/${MAX_RETRY_ATTEMPTS}) after ${delayMs.toFixed(0)}ms delay`,
-          );
 
           // 🔧 OPTIMIZATION: Switch sorting strategy on retry
           currentStrategy = (currentStrategy + 1) % sortingStrategies.length;
           sortedUtxos = availableUtxos.sort(sortingStrategies[currentStrategy]);
-          logger.debug(`Switching to sorting strategy ${currentStrategy} for retry`);
+
+          logger.warn(
+            `Failed to lock selected UTXOs, retrying (${retryCount}/${MAX_RETRY_ATTEMPTS}) after ${delayMs.toFixed(0)}ms delay. Switching to sorting strategy ${currentStrategy}`,
+          );
 
           await new Promise((resolve) => setTimeout(resolve, delayMs));
           continue; // Retry the while loop
@@ -784,7 +784,7 @@ class BitcoinTransactionBuilder {
       const expiresAt = new Date(dbExpiresAt);
       if (now > expiresAt) {
         logger.error(`MFA ${mfaId} has expired (DB: ${expiresAt.toISOString()})`);
-        await mfaManager.updateMfaStatus(mfaId, "expired" as any);
+        await mfaManager.updateMfaStatus(mfaId, MfaStatus.EXPIRED);
         throw new Error(`MFA ${mfaId} has expired, will retry on next nonce polling`);
       }
 
@@ -816,7 +816,7 @@ class BitcoinTransactionBuilder {
         logger.info(`MFA completion successful - broadcast BTC transaction with txid: ${txid}`);
 
         // Update MFA status to broadcast success
-        await mfaManager.updateMfaStatus(mfaId, "broadcast_success" as any);
+        await mfaManager.updateMfaStatus(mfaId, MfaStatus.BROADCAST_SUCCESS);
         return txid;
       } catch (error) {
         logger.error(`Broadcast failed for MFA ${mfaId}:`, error);
