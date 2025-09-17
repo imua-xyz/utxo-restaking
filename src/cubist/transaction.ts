@@ -243,6 +243,34 @@ class BitcoinTransactionBuilder {
   private baseUrl: string;
   private readonly txCache: Map<string, any>;
   private mfaManager: MfaManager | null = null;
+  private static feeCache: Map<string, { fee: number; timestamp: number }> = new Map();
+  private static readonly CACHE_TTL = 300000; // 5 minutes
+  private static readonly MAX_CACHE_SIZE = 500; // Small limit
+
+  /**
+   * Get cached fee or compute and cache it.
+   * @param nInputs number of inputs
+   * @param feeRate sat/vB
+   */
+  private async getCachedFee(nInputs: number, feeRate: number): Promise<number> {
+    const key = `${nInputs}:${feeRate}`;
+    const cached = BitcoinTransactionBuilder.feeCache.get(key);
+
+    // Check if cache is valid (not expired)
+    if (cached && Date.now() - cached.timestamp < BitcoinTransactionBuilder.CACHE_TTL) {
+      return cached.fee;
+    }
+
+    const fee = await estimateFee(nInputs, feeRate);
+
+    // Simple cache size management: clear all if too large
+    if (BitcoinTransactionBuilder.feeCache.size >= BitcoinTransactionBuilder.MAX_CACHE_SIZE) {
+      BitcoinTransactionBuilder.feeCache.clear();
+    }
+
+    BitcoinTransactionBuilder.feeCache.set(key, { fee, timestamp: Date.now() });
+    return fee;
+  }
 
   /**
    * Constructor initializes the transaction builder with network and base URL
@@ -471,7 +499,7 @@ class BitcoinTransactionBuilder {
     let sortedUtxos = availableUtxos.sort(sortingStrategies[currentStrategy]);
 
     // Strategy 1: Try to find a single UTXO that covers the amount + estimated fee
-    const singleUtxoFee = await estimateFee(1, feeRate);
+    const singleUtxoFee = await this.getCachedFee(1, feeRate);
     const singleUtxoTarget = targetAmount + singleUtxoFee;
 
     for (const utxo of sortedUtxos) {
@@ -532,7 +560,7 @@ class BitcoinTransactionBuilder {
         totalAmount += utxo.value;
 
         // Calculate fee for current UTXO count
-        const estimatedFee = await estimateFee(candidateUtxos.length, feeRate);
+        const estimatedFee = await this.getCachedFee(candidateUtxos.length, feeRate);
         const availableAfterFee = totalAmount - estimatedFee;
 
         // Check if we have enough funds
@@ -558,23 +586,30 @@ class BitcoinTransactionBuilder {
 
           // Validate that we have a valid transaction
           if (actualAmount >= dustThreshold && totalAmount === actualAmount + change + estimatedFee) {
-            // Now try to lock all selected UTXOs atomically
-            if (UtxoManager.lockUtxos(candidateUtxos)) {
-              logger.info(
-                `Selected and locked ${candidateUtxos.length} UTXOs - Target: ${targetAmount}, Actual: ${actualAmount}, Total: ${totalAmount}, Fee: ${estimatedFee}, Change: ${change}`,
-              );
-              return {
-                selectedUtxos: candidateUtxos,
-                totalAmount,
-                calculatedFee: estimatedFee,
-                actualAmount,
-                change,
-              };
-            } else {
-              // 🔧 OPTIMIZATION: UTXOs were locked by other transactions
-              foundValidTransaction = true;
-              break; // Break inner loop to retry with fresh UTXO state
+            // Only return if we can get the target amount or very close to it
+            // Continue searching if actualAmount is significantly less than targetAmount
+            if (actualAmount >= targetAmount || targetAmount - actualAmount <= dustThreshold) {
+              // Now try to lock all selected UTXOs atomically
+              if (UtxoManager.lockUtxos(candidateUtxos)) {
+                logger.info(
+                  `Selected and locked ${candidateUtxos.length} UTXOs - Target: ${targetAmount}, Actual: ${actualAmount}, Total: ${totalAmount}, Fee: ${estimatedFee}, Change: ${change}`,
+                );
+                return {
+                  selectedUtxos: candidateUtxos,
+                  totalAmount,
+                  calculatedFee: estimatedFee,
+                  actualAmount,
+                  change,
+                };
+              } else {
+                // 🔧 OPTIMIZATION: UTXOs were locked by other transactions
+                foundValidTransaction = true;
+                break; // Break inner loop to retry with fresh UTXO state
+              }
             }
+            // If actualAmount is significantly less than targetAmount, continue to next UTXO
+            // to try to get closer to the target amount
+            foundValidTransaction = true;
           }
         }
       }
@@ -614,7 +649,7 @@ class BitcoinTransactionBuilder {
     const totalAvailable = sortedUtxos
       .filter((utxo) => !UtxoManager.isLocked(utxo.txid, utxo.vout))
       .reduce((sum, utxo) => sum + utxo.value, 0);
-    const estimatedFeeForError = await estimateFee(1, feeRate); // Minimum fee estimate
+    const estimatedFeeForError = await this.getCachedFee(1, feeRate); // Minimum fee estimate
 
     throw new Error(
       `Insufficient funds! Available: ${totalAvailable}, Needed: ${targetAmount + estimatedFeeForError}, Estimated Fee: ${estimatedFeeForError}, Dust threshold: ${dustThreshold}`,

@@ -42,7 +42,7 @@ class MonitorBtcSrv {
       logDir: "logs/btcsrv",
       level: "info",
     });
-
+    setGlobalLogger(this.logger);
     try {
       this.validateConfig();
     } catch (error) {
