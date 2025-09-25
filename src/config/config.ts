@@ -128,9 +128,42 @@ export const transferConfig = {
 export const cubeSignerConfig = {
   /**
    * The token for authenticating with the CubeSigner API.
+   * Used for legacy session management when AWS Lambda rotation is not enabled.
    */
   get CUBE_SIGNER_TOKEN() {
     return getEnv("CUBE_SIGNER_TOKEN", null);
+  },
+
+  /**
+   * AWS Secrets Manager ARN for CubeSigner session storage.
+   * Required when USE_AWS_LAMBDA_ROTATION is enabled.
+   */
+  get AWS_SECRET_ARN() {
+    return getEnv("CUBE_SIGNER_SECRET_ARN", null);
+  },
+
+  /**
+   * Enable AWS Lambda rotation for CubeSigner session management.
+   * When enabled, sessions are automatically refreshed by AWS Lambda.
+   */
+  get USE_AWS_LAMBDA_ROTATION() {
+    return getEnv("USE_AWS_LAMBDA_ROTATION", "false")!.trim().toLowerCase() === "true";
+  },
+
+  /**
+   * The timeout for MFA approval in milliseconds.
+   * Default is 900000 (15 minutes) if not specified.
+   */
+  get MFA_TIMEOUT() {
+    return parseInt(getEnv("CUBE_SIGNER_MFA_TIMEOUT", "900000")!.trim(), 10);
+  },
+
+  /**
+   * The polling interval for MFA status in milliseconds.
+   * Default is 10000 (10 seconds) if not specified.
+   */
+  get MFA_POLLING_INTERVAL() {
+    return parseInt(getEnv("CUBE_SIGNER_MFA_POLLING_INTERVAL", "10000")!.trim(), 10);
   },
 };
 

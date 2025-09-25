@@ -1,81 +1,128 @@
-import assert from "assert";
 import * as cs from "@cubist-labs/cubesigner-sdk";
 import * as csFs from "@cubist-labs/cubesigner-sdk-fs-storage";
+import * as csSm from "@cubist-labs/cubesigner-sdk-secretsmanager-storage";
+import logger from "../utils/proxyLogger";
+import { cubeSignerConfig } from "../config/config";
 
 /**
- * Represents a User with a unique ID and associated organization IDs.
- * @typedef {Object} User
- * @property {string} user_id - The global unique ID of the user.
- * @property {string[]} org_ids - The IDs of organizations the user belongs to.
+ * Simplified CubeSigner client factory with automatic mode detection
+ * Combines singleton pattern with intelligent AWS/Legacy mode selection
  */
-interface User {
-  user_id: string;
-  org_ids: string[];
-}
+export class CubeSignerClient {
+  private static instance: cs.CubeSignerClient | null = null;
 
-/**
- * Represents an Organization with an enabled status.
- * @typedef {Object} Org
- * @property {function(): Promise<boolean>} enabled - A function that returns a promise resolving to a boolean indicating if the organization is enabled.
- */
-interface Org {
-  enabled: () => Promise<boolean>;
-}
+  /**
+   * Create or get singleton CubeSigner client with automatic configuration
+   * @param token - Optional legacy token override
+   * @returns Promise<CubeSignerClient | null>
+   */
+  static async create(token?: string): Promise<cs.CubeSignerClient | null> {
+    // Return existing instance if already initialized
+    if (this.instance) {
+      return this.instance;
+    }
 
-/**
- * Creates a CubeSignerClient using a session file path.
- * @param {string} sessionFilePath - The file path to the session file.
- * @returns {Promise<cs.CubeSignerClient|null>} A promise that resolves to a CubeSignerClient if successful, or null if an error occurs.
- */
-export async function createCubeSignerClient(sessionFilePath: string): Promise<cs.CubeSignerClient | null> {
-  try {
-    const client = await cs.CubeSignerClient.create(new csFs.JsonFileSessionManager(sessionFilePath));
-    console.log("CubeSignerClient created successfully");
-    return client;
-  } catch (error) {
-    console.error("Unable to find file", error);
-    return null;
+    // Initialize new client
+    this.instance = await this.initializeClient(token);
+    return this.instance;
+  }
+
+  /**
+   * Internal initialization method
+   * @param token - Optional legacy token override
+   * @returns Promise<cs.CubeSignerClient | null>
+   */
+  private static async initializeClient(token?: string): Promise<cs.CubeSignerClient | null> {
+    try {
+      const client = await this.createClient(token);
+
+      // Validate client before caching
+      const isValid = await validateCubeSignerClient(client);
+      if (!isValid) {
+        throw new Error("Invalid client configuration or organization not enabled");
+      }
+
+      logger.info("CubeSigner client initialized successfully", {
+        mode: this.getMode(),
+      });
+
+      return client;
+    } catch (error) {
+      logger.error("CubeSigner client creation failed", {
+        error: error instanceof Error ? error.message : String(error),
+        mode: this.getMode(),
+        useAwsRotation: cubeSignerConfig.USE_AWS_LAMBDA_ROTATION,
+        hasSecretArn: !!cubeSignerConfig.AWS_SECRET_ARN,
+      });
+      return null;
+    }
+  }
+
+  /**
+   * Reset singleton instance (useful for testing or recovery)
+   */
+  static reset(): void {
+    this.instance = null;
+  }
+
+  private static async createClient(token?: string): Promise<cs.CubeSignerClient> {
+    // AWS Lambda rotation mode (production)
+    if (cubeSignerConfig.USE_AWS_LAMBDA_ROTATION && cubeSignerConfig.AWS_SECRET_ARN) {
+      logger.info("Creating CubeSigner client with AWS Lambda rotation", {
+        secretArn: cubeSignerConfig.AWS_SECRET_ARN.substring(0, 50) + "...",
+      });
+      return cs.CubeSignerClient.create(new csSm.AwsSecretSessionManager(cubeSignerConfig.AWS_SECRET_ARN));
+    }
+
+    // Legacy session mode (development)
+    logger.info("Creating CubeSigner client with legacy session management");
+    const session = token ? new csFs.JsonFileSessionManager(token) : csFs.defaultSignerSessionManager();
+
+    return cs.CubeSignerClient.create(session);
+  }
+
+  private static getMode(): string {
+    return cubeSignerConfig.USE_AWS_LAMBDA_ROTATION && cubeSignerConfig.AWS_SECRET_ARN
+      ? "aws-lambda-rotation"
+      : "legacy-session";
   }
 }
 
 /**
- * Creates a CubeSignerClient using a default session manager or a provided token.
- * @param {string|null} [CUBE_SIGNER_TOKEN] - An optional token for session management. If not provided, the default session manager is used.
- * @returns {Promise<cs.CubeSignerClient|null>} A promise that resolves to a CubeSignerClient if successful, or null if an error occurs.
+ * Create a CubeSigner client with automatic AWS rotation detection
+ * @param token - Optional legacy token for session management
+ * @returns CubeSigner client or null if creation fails
  */
-export async function createCubeSignerClientWithDefault(
-  CUBE_SIGNER_TOKEN?: string | null,
-): Promise<cs.CubeSignerClient | null> {
-  try {
-    const session = CUBE_SIGNER_TOKEN
-      ? new csFs.JsonFileSessionManager(CUBE_SIGNER_TOKEN)
-      : csFs.defaultSignerSessionManager();
-    const client = await cs.CubeSignerClient.create(session);
-    console.log("CubeSignerClient created successfully");
-    return client;
-  } catch (error) {
-    console.error("Unable to create CubeSignerClient", error);
-    return null;
-  }
+export async function createCubeSignerClient(token?: string | null): Promise<cs.CubeSignerClient | null> {
+  return CubeSignerClient.create(token || undefined);
 }
 
 /**
- * Fetches and logs user and organization information, asserting certain conditions.
- * @param {cs.CubeSignerClient} cubesigner - The CubeSignerClient instance used to fetch user and organization information.
- * @returns {Promise<void>} A promise that resolves when the operation is complete.
+ * Validate CubeSigner client configuration and permissions
+ * @param client - CubeSigner client to validate
+ * @returns true if client is valid and operational
  */
-export async function getUserAndOrgInfo(cubesigner: cs.CubeSignerClient): Promise<void> {
+export async function validateCubeSignerClient(client: cs.CubeSignerClient): Promise<boolean> {
   try {
-    const me: User = await cubesigner.user();
-    console.log(me);
+    const user = await client.user();
+    if (!user.user_id || !user.org_ids || user.org_ids.length === 0) {
+      logger.warn("Invalid user configuration", { user });
+      return false;
+    }
 
-    assert(me.user_id, "User ID is missing"); // Ensure each user has a globally unique ID
-    assert(me.org_ids, "Organization IDs are missing"); // Ensure all organization IDs the user belongs to exist
-    assert(me.org_ids.length === 1, "User is not a member of exactly one organization"); // Assume the user belongs to exactly one organization
+    logger.info("CubeSigner client validation successful", {
+      userId: user.user_id,
+      orgCount: user.org_ids.length,
+    });
 
-    const org: Org = await cubesigner.org();
-    assert(await org.enabled(), "Organization is not enabled"); // Assume the organization is enabled
+    return true;
   } catch (error) {
-    console.error("Error fetching user or organization info:", error);
+    logger.error("CubeSigner client validation failed", {
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return false;
   }
 }
+
+// Legacy export aliases for backward compatibility
+export const createCubeSignerClientWithDefault = createCubeSignerClient;

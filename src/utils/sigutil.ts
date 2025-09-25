@@ -339,10 +339,10 @@ export async function addInputBasedOnAddressType(psbt: bitcoin.Psbt, utxo: Utxo,
  * Signs a Partially Signed Bitcoin Transaction (PSBT) using a specified key.
  *
  * @param {bc.Psbt} psbt - The PSBT to be signed.
- * @param {any} fromKey - The key used to sign the PSBT.
+ * @param {cs.Key} fromKey - The CubeSigner Key instance used to sign the PSBT.
  * @returns {Promise<string>} - The hex-encoded signed transaction.
  */
-export async function signPsbtWithEndpoint(psbt: bc.Psbt, fromKey: any): Promise<string> {
+export async function signPsbtWithEndpoint(psbt: bc.Psbt, fromKey: cs.Key): Promise<string> {
   // Construct the PSBT signing request
   const psbtSignRequest: cs.PsbtSignRequest = {
     psbt: psbt.toHex(),

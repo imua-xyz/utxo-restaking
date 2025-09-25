@@ -1,17 +1,13 @@
 // transaction.ts
 
 import * as bc from "bitcoinjs-lib";
+import * as cs from "@cubist-labs/cubesigner-sdk";
 import * as ecc from "@bitcoin-js/tiny-secp256k1-asmjs";
-import {
-  getNetworkFromAddress,
-  estimateFee,
-  type Utxo,
-  signPsbtWithEndpoint,
-  addInputBasedOnAddressType,
-} from "../utils/sigutil";
+import { getNetworkFromAddress, estimateFee, type Utxo, addInputBasedOnAddressType } from "../utils/sigutil";
 import { getFeeRate, getUtxos, postTransaction, getTransactionDetails } from "../network/network";
 import { transferConfig, cubeSignerConfig, btcConfig } from "../config/config";
-import { createCubeSignerClientWithDefault } from "./csClient";
+import { createCubeSignerClient } from "./csClient";
+import { MfaManager, MfaStatus } from "./mfaManager";
 import { CrossChainTx } from "../types/crossChainTxTypes";
 import logger from "../utils/proxyLogger";
 
@@ -24,16 +20,21 @@ bc.initEccLib(ecc);
 interface TransactionParams {
   fromAddress: string;
   toAddress: string;
-  amount: number;
+  amount: number; //required amount to send
+  actualAmount: number; // actual amount to send
   dustThreshold: number;
+  nonce: bigint; // Nonce for transaction tracking and MFA recovery
 }
 
 /**
- * Interface for processed UTXO results
+ * Interface for processed UTXO results with pre-calculated fee and actual amount
  */
 interface ProcessedUtxos {
   selectedUtxos: Utxo[];
   totalAmount: number;
+  calculatedFee: number; // Pre-calculated fee to avoid recalculation
+  actualAmount: number; // Actual amount to send (may be adjusted)
+  change: number; // Change amount (may be 0 if below dust threshold)
 }
 
 /**
@@ -43,7 +44,55 @@ interface TransactionCalculation {
   fee: number;
   change: number;
   selectedUtxos: Utxo[];
-  totalAmount: number;
+  actualAmount: number;
+}
+/**
+ * Initialize CubeSigner client and MFA manager with connectivity validation
+ * This function combines client initialization, key validation, and MFA manager setup
+ * @param fromAddress The address that needs to be signed
+ * @returns Promise resolving to object with signing key and MFA manager
+ * @throws Error if CubeSigner is not accessible or signing key not found
+ */
+async function initializeCubeSignerWithMfa(fromAddress: string): Promise<{
+  signingKey: cs.Key;
+  mfaManager: MfaManager;
+  client: cs.CubeSignerClient;
+}> {
+  try {
+    // Create CubeSigner client (single initialization)
+    const client = await createCubeSignerClient(cubeSignerConfig.CUBE_SIGNER_TOKEN);
+    if (!client) {
+      throw new Error("Failed to create CubeSigner client - client initialization failed");
+    }
+
+    // Get signing keys to verify connectivity
+    const keys = await client.sessionKeys();
+    if (!keys || keys.length === 0) {
+      throw new Error("CubeSigner client connected but no session keys available");
+    }
+
+    // Find the specific signing key for the address
+    const signingKey = keys.find((key) => key.materialId === fromAddress);
+    if (!signingKey) {
+      throw new Error(
+        `No signing key found for address ${fromAddress}. Available keys: ${keys.map((k) => k.materialId).join(", ")}`,
+      );
+    }
+
+    // Initialize MFA manager with the same client instance
+    const mfaManager = new MfaManager(client);
+
+    logger.info(`CubeSigner connectivity validated and MFA manager initialized for address: ${fromAddress}`);
+
+    return {
+      signingKey,
+      mfaManager,
+      client,
+    };
+  } catch (error) {
+    logger.error(`CubeSigner initialization failed for address ${fromAddress}:`, error);
+    throw new Error(`CubeSigner initialization failed: ${error instanceof Error ? error.message : "Unknown error"}`);
+  }
 }
 /**
  * UTXO Manager for preventing double spending
@@ -105,6 +154,52 @@ class UtxoManager {
       this.unlockUtxo(utxo.txid, utxo.vout);
     });
   }
+  /**
+   * Mark UTXOs as spent and remove from lock management
+   * Used when transaction is successfully broadcast (has txid)
+   * @param utxos Array of UTXOs that have been spent
+   */
+  static markUtxosAsSpent(utxos: Utxo[]): void {
+    utxos.forEach((utxo) => {
+      const key = `${utxo.txid}:${utxo.vout}`;
+      this.lockedUtxos.delete(key);
+      const timeout = this.lockTimeouts.get(key);
+      if (timeout) {
+        clearTimeout(timeout);
+        this.lockTimeouts.delete(key);
+      }
+    });
+    // UTXOs marked as spent
+  }
+  /**
+   * Lock multiple UTXOs atomically
+   * @param utxos Array of UTXOs to lock
+   * @returns true if all UTXOs were successfully locked, false otherwise
+   */
+  static lockUtxos(utxos: Utxo[]): boolean {
+    const lockedKeys: string[] = [];
+    // Try to lock all UTXOs
+    for (const utxo of utxos) {
+      const key = `${utxo.txid}:${utxo.vout}`;
+      if (this.lockedUtxos.has(key)) {
+        // Rollback: unlock previously locked UTXOs
+        lockedKeys.forEach((lockedKey) => {
+          const [txid, vout] = lockedKey.split(":");
+          this.unlockUtxo(txid, parseInt(vout));
+        });
+        return false;
+      }
+      // Lock this UTXO
+      this.lockedUtxos.add(key);
+      lockedKeys.push(key);
+      // Set auto-unlock timeout
+      const timeout = setTimeout(() => {
+        this.unlockUtxo(utxo.txid, utxo.vout);
+      }, this.LOCK_TIMEOUT);
+      this.lockTimeouts.set(key, timeout);
+    }
+    return true;
+  }
 }
 
 /**
@@ -147,6 +242,35 @@ class BitcoinTransactionBuilder {
   private network: bc.Network;
   private baseUrl: string;
   private readonly txCache: Map<string, any>;
+  private mfaManager: MfaManager | null = null;
+  private static feeCache: Map<string, { fee: number; timestamp: number }> = new Map();
+  private static readonly CACHE_TTL = 300000; // 5 minutes
+  private static readonly MAX_CACHE_SIZE = 500; // Small limit
+
+  /**
+   * Get cached fee or compute and cache it.
+   * @param nInputs number of inputs
+   * @param feeRate sat/vB
+   */
+  private async getCachedFee(nInputs: number, feeRate: number): Promise<number> {
+    const key = `${nInputs}:${feeRate}`;
+    const cached = BitcoinTransactionBuilder.feeCache.get(key);
+
+    // Check if cache is valid (not expired)
+    if (cached && Date.now() - cached.timestamp < BitcoinTransactionBuilder.CACHE_TTL) {
+      return cached.fee;
+    }
+
+    const fee = await estimateFee(nInputs, feeRate);
+
+    // Simple cache size management: clear all if too large
+    if (BitcoinTransactionBuilder.feeCache.size >= BitcoinTransactionBuilder.MAX_CACHE_SIZE) {
+      BitcoinTransactionBuilder.feeCache.clear();
+    }
+
+    BitcoinTransactionBuilder.feeCache.set(key, { fee, timestamp: Date.now() });
+    return fee;
+  }
 
   /**
    * Constructor initializes the transaction builder with network and base URL
@@ -169,7 +293,6 @@ class BitcoinTransactionBuilder {
   }
 
   /**
-
    * Get current network fee rate
    * getFeeRate has default value, so we can safely call it without additional fallback
    * @returns Promise resolving to current fee rate
@@ -187,33 +310,67 @@ class BitcoinTransactionBuilder {
   /**
    * Main method to build and execute a transaction
    * Handles the entire transaction lifecycle including UTXO selection,
-   * fee calculation, and transaction signing
+   * fee calculation, and transaction signing with MFA recovery support
    * @param params Transaction parameters
    * @returns Promise resolving to transaction ID
    * @throws Error if transaction building fails
    */
   async buildTransaction(params: TransactionParams): Promise<string> {
-    const { fromAddress, toAddress, amount, dustThreshold } = params;
+    const { fromAddress, dustThreshold, nonce } = params;
+    try {
+      // Validate the transaction amount
+      this.validateAmount(params.amount, dustThreshold);
+
+      // Step 1: Initialize CubeSigner and MFA manager (single initialization)
+      const { signingKey, mfaManager } = await initializeCubeSignerWithMfa(fromAddress);
+
+      // Set MFA manager on class instance for later use
+      this.mfaManager = mfaManager;
+
+      // Step 2: Check for MFA recovery
+      const activeMfa = await mfaManager.findActiveMfaAttempt(nonce);
+      if (activeMfa) {
+        logger.info(`Found active MFA for nonce ${nonce}, resuming MFA flow`);
+        return await this.resumeMfaFlow(activeMfa, mfaManager, signingKey, params);
+      }
+
+      // Step 3: No active MFA found, proceed with new transaction
+      logger.debug(`No active MFA found for nonce ${nonce}, proceeding with new transaction`);
+      return await this.buildNewTransaction(params, signingKey);
+    } catch (error) {
+      logger.error("Transaction building failed:", error);
+      throw error;
+    }
+  }
+
+  /**
+   * Build and execute a new transaction (no MFA recovery)
+   * @param params Transaction parameters
+   * @param signingKey Pre-validated signing key
+   * @returns Promise resolving to transaction ID
+   * @private
+   */
+  private async buildNewTransaction(params: TransactionParams, signingKey: cs.Key): Promise<string> {
+    const { fromAddress, toAddress, dustThreshold, nonce } = params;
     let selectedUtxos: Utxo[] = [];
 
     try {
-      // Validate the transaction amount
-      this.validateAmount(amount, dustThreshold);
-
       // Calculate transaction parameters with atomic UTXO locking
-      const { fee, change, selectedUtxos } = await this.calculateTransactionParameters(params);
+      const calculationResult = await this.calculateTransactionParameters(params);
+      selectedUtxos = calculationResult.selectedUtxos;
+      const { fee, change, actualAmount } = calculationResult;
 
       const psbt = new bc.Psbt({ network: this.network });
       this.initializePsbt(psbt);
+
       // Add inputs to the transaction
       for (const utxo of selectedUtxos) {
         await addInputBasedOnAddressType(psbt, utxo, fromAddress);
       }
 
-      // Add recipient output
       psbt.addOutput({
         address: toAddress,
-        value: amount,
+        value: actualAmount,
       });
 
       // Add change output if above dust threshold
@@ -225,146 +382,278 @@ class BitcoinTransactionBuilder {
       }
 
       // Sign and broadcast the transaction
-      return await this.signAndBroadcast(psbt, fromAddress);
+      const txid = await this.signAndBroadcastWithKey(psbt, signingKey, nonce);
+
+      logger.info(`New transaction successful with txid: ${txid}`);
+      return txid;
     } catch (error) {
-      logger.error("Transaction building failed:", error);
-      throw error;
-    } finally {
-      // Always unlock UTXOs in finally block
+      logger.error("New transaction failed:", error);
+      // Unlock UTXOs on failure
       if (selectedUtxos.length > 0) {
+        logger.info("New transaction failed, unlocking selected UTXOs for reuse");
         UtxoManager.unlockUtxos(selectedUtxos);
       }
+      throw error;
     }
   }
   /**
    * Calculate transaction parameters with fee consideration
-   * Uses atomic UTXO selection and locking
+   * Uses atomic UTXO selection and locking with enhanced dust handling
+   * Now uses pre-calculated values from UTXO selection to avoid double calculation
    * @param params Transaction parameters
    * @returns Promise resolving to transaction calculation details
    */
   private async calculateTransactionParameters(params: TransactionParams): Promise<TransactionCalculation> {
-    const { fromAddress, toAddress, amount } = params;
-    const currentFeeRate = await this.getCurrentFeeRate();
-    // Use collectAndProcessUtxos with atomic locking
-    const { selectedUtxos, totalAmount } = await this.collectAndProcessUtxos(
-      fromAddress,
-      toAddress,
-      amount,
-      currentFeeRate,
-    );
-    // Calculate the final fee based on selected UTXOs
-    const fee = await estimateFee(selectedUtxos.length, currentFeeRate);
-    const change = totalAmount - amount - fee;
-    // Final validation
-    if (change < 0) {
-      // Unlock UTXOs before throwing error
-      UtxoManager.unlockUtxos(selectedUtxos);
-      throw new Error(`Insufficient funds! Available: ${totalAmount}, needed: ${amount + fee}`);
+    const { fromAddress, toAddress, amount, dustThreshold } = params;
+    try {
+      // Get current fee rate
+      const currentFeeRate = await this.getCurrentFeeRate();
+      // Use collectAndProcessUtxos with atomic locking - this now returns all pre-calculated values
+      const { selectedUtxos, totalAmount, calculatedFee, actualAmount, change } = await this.collectAndProcessUtxos(
+        fromAddress,
+        toAddress,
+        amount,
+        currentFeeRate,
+        dustThreshold,
+      );
+
+      logger.info(
+        `Transaction calculation completed - Total: ${totalAmount}, Amount: ${actualAmount}, Fee: ${calculatedFee}, Change: ${change}`,
+      );
+
+      return {
+        fee: calculatedFee,
+        change,
+        selectedUtxos,
+        actualAmount,
+      };
+    } catch (error) {
+      logger.error("Error in calculateTransactionParameters:", error);
+      throw error;
     }
-    return {
-      fee,
-      change,
-      selectedUtxos,
-      totalAmount,
-    };
   }
   /**
    * Collect and process UTXOs with atomic locking
+   * Now returns all pre-calculated values to avoid recalculation
    * @param fromAddress Source address
    * @param toAddress Target address
    * @param amount Target amount to send
    * @param feeRate Current fee rate
-   * @returns Promise resolving to processed UTXO results
+   * @param dustThreshold Dust threshold for validation
+   * @returns Promise resolving to processed UTXO results with all calculated values
    */
   private async collectAndProcessUtxos(
     fromAddress: string,
     toAddress: string,
     amount: number,
     feeRate: number,
+    dustThreshold: number,
   ): Promise<ProcessedUtxos> {
-    // Get available UTXOs
-    const utxos = await getUtxos(fromAddress, this.baseUrl);
-    const filteredUtxos = await this.filterUtxosEfficiently(fromAddress, toAddress, utxos);
-    if (filteredUtxos.length === 0) {
-      throw new Error("No available UTXOs found");
-    }
+    try {
+      // Get available UTXOs from the address
+      const availableUtxos = await getUtxos(fromAddress, this.baseUrl);
+      if (!availableUtxos || availableUtxos.length === 0) {
+        throw new Error(`No UTXOs found for address: ${fromAddress}`);
+      }
+      // Filter UTXOs efficiently based on transaction requirements
+      const filteredUtxos = await this.filterUtxosEfficiently(fromAddress, toAddress, availableUtxos);
+      if (filteredUtxos.length === 0) {
+        throw new Error("No available UTXOs found after filtering");
+      }
 
-    // Use selectAndLockOptimalUtxos for atomic selection and locking
-    return await this.selectAndLockOptimalUtxos(filteredUtxos, amount, feeRate);
+      // Use selectAndLockOptimalUtxos for atomic selection and locking with all calculations
+      return await this.selectAndLockOptimalUtxos(filteredUtxos, amount, feeRate, dustThreshold);
+    } catch (error) {
+      logger.error("Error in collectAndProcessUtxos:", error);
+      throw error;
+    }
   }
   /**
-   * Select and lock optimal UTXOs atomically to prevent race conditions
+   * Select and lock optimal UTXOs with selection-first approach
+   * First selects optimal UTXOs, then locks them atomically only when a valid transaction is found
    * @param availableUtxos Available UTXOs to choose from
    * @param targetAmount Target amount to send
    * @param feeRate Current fee rate
-   * @returns Promise resolving to selected and locked UTXOs
+   * @param dustThreshold Dust threshold for change validation
+   * @returns Promise resolving to selected and locked UTXOs with all calculated values
    */
   private async selectAndLockOptimalUtxos(
     availableUtxos: Utxo[],
     targetAmount: number,
     feeRate: number,
+    dustThreshold: number,
   ): Promise<ProcessedUtxos> {
-    // Sort UTXOs by value in descending order for efficient selection
-    const sortedUtxos = availableUtxos.sort((a, b) => b.value - a.value);
+    // 🔧 OPTIMIZATION: Enhanced retry strategy with exponential backoff
+    const MAX_RETRY_ATTEMPTS = 5;
+    const BASE_RETRY_DELAY_MS = 50; // Base delay: 50ms
+    let retryCount = 0;
+
+    // 🔧 OPTIMIZATION: Multiple sorting strategies for better UTXO distribution
+    const sortingStrategies = [
+      (a: Utxo, b: Utxo) => b.value - a.value, // Largest first (default)
+      (a: Utxo, b: Utxo) => a.value - b.value, // Smallest first
+      () => Math.random() - 0.5, // Random order
+    ];
+
+    let currentStrategy = 0;
+    let sortedUtxos = availableUtxos.sort(sortingStrategies[currentStrategy]);
 
     // Strategy 1: Try to find a single UTXO that covers the amount + estimated fee
-    const singleUtxoFee = await estimateFee(1, feeRate);
+    const singleUtxoFee = await this.getCachedFee(1, feeRate);
     const singleUtxoTarget = targetAmount + singleUtxoFee;
 
     for (const utxo of sortedUtxos) {
+      // Skip already locked UTXOs
+      if (UtxoManager.isLocked(utxo.txid, utxo.vout)) {
+        continue;
+      }
       if (utxo.value >= singleUtxoTarget) {
-        // Try to lock this single UTXO
+        const totalAmount = utxo.value;
+        const fee = singleUtxoFee;
+        let actualAmount = targetAmount;
+        let change = totalAmount - actualAmount - fee;
+        // Handle edge case: if targetAmount >= totalAmount - fee
+        if (targetAmount >= totalAmount - fee) {
+          actualAmount = totalAmount - fee;
+          change = 0;
+          if (actualAmount < dustThreshold) {
+            continue; // Try next UTXO
+          }
+        }
+        // Handle edge case: if change < dustThreshold, add change to actualAmount
+        else if (change > 0 && change < dustThreshold) {
+          actualAmount += change;
+          change = 0;
+          logger.info(`Single UTXO: Change below dust threshold, adding to recipient amount`);
+        }
+
+        // Now try to lock this UTXO after confirming it's a valid transaction
         if (UtxoManager.lockUtxo(utxo.txid, utxo.vout)) {
+          logger.info(
+            `Selected and locked single UTXO: ${utxo.txid}:${utxo.vout} with value ${totalAmount}, actual amount: ${actualAmount}, change: ${change}`,
+          );
           return {
             selectedUtxos: [utxo],
-            totalAmount: utxo.value,
+            totalAmount,
+            calculatedFee: fee,
+            actualAmount,
+            change,
           };
         }
-        // If lock failed, continue to next UTXO
+        // If lock failed, this UTXO was just locked by another transaction, continue to next
       }
     }
 
-    // Strategy 2: Multiple UTXOs with atomic locking
-    let selectedUtxos: Utxo[] = [];
-    let totalAmount = 0;
-    let lockedUtxos: Utxo[] = []; // Track locked UTXOs for rollback
-    try {
+    // Strategy 2: Multiple UTXOs selection with retry limit
+    while (retryCount < MAX_RETRY_ATTEMPTS) {
+      let candidateUtxos: Utxo[] = [];
+      let totalAmount = 0;
+      let foundValidTransaction = false;
+
       for (const utxo of sortedUtxos) {
-        // Try to lock UTXO before adding to selection
-        if (!UtxoManager.lockUtxo(utxo.txid, utxo.vout)) {
-          continue; // Skip if already locked
+        // Skip already locked UTXOs
+        if (UtxoManager.isLocked(utxo.txid, utxo.vout)) {
+          continue;
         }
-        lockedUtxos.push(utxo);
-        selectedUtxos.push(utxo);
+
+        candidateUtxos.push(utxo);
         totalAmount += utxo.value;
 
-        const estimatedFee = await estimateFee(selectedUtxos.length, feeRate);
-        const neededAmount = targetAmount + estimatedFee;
-        const remainingAmount = totalAmount - neededAmount;
+        // Calculate fee for current UTXO count
+        const estimatedFee = await this.getCachedFee(candidateUtxos.length, feeRate);
+        const availableAfterFee = totalAmount - estimatedFee;
 
-        if (remainingAmount >= 0) {
-          logger.info(
-            `Transfer targetAmount: ${targetAmount}, totalAmount: ${totalAmount}, remainingAmount: ${remainingAmount}.
-            Estimated fee for ${selectedUtxos.length} UTXOs: ${estimatedFee},
-          `,
-          );
-          // Success - we have enough funds
-          return {
-            selectedUtxos,
-            totalAmount,
-          };
+        // Check if we have enough funds
+        if (availableAfterFee > 0) {
+          let actualAmount = targetAmount;
+          let change = totalAmount - actualAmount - estimatedFee;
+
+          // Handle edge case: if targetAmount >= availableAfterFee
+          if (targetAmount >= availableAfterFee) {
+            actualAmount = availableAfterFee;
+            change = 0;
+            if (actualAmount < dustThreshold) {
+              // Not enough even for dust threshold, continue to next UTXO
+              continue;
+            }
+          }
+          // Handle edge case: if change < dustThreshold, add change to actualAmount
+          else if (change > 0 && change < dustThreshold) {
+            actualAmount += change;
+            change = 0;
+            logger.info(`Multiple UTXOs: Change below dust threshold, adding to recipient amount`);
+          }
+
+          // Validate that we have a valid transaction
+          if (actualAmount >= dustThreshold && totalAmount === actualAmount + change + estimatedFee) {
+            // Only return if we can get the target amount or very close to it
+            // Continue searching if actualAmount is significantly less than targetAmount
+            if (actualAmount >= targetAmount || targetAmount - actualAmount <= dustThreshold) {
+              // Now try to lock all selected UTXOs atomically
+              if (UtxoManager.lockUtxos(candidateUtxos)) {
+                logger.info(
+                  `Selected and locked ${candidateUtxos.length} UTXOs - Target: ${targetAmount}, Actual: ${actualAmount}, Total: ${totalAmount}, Fee: ${estimatedFee}, Change: ${change}`,
+                );
+                return {
+                  selectedUtxos: candidateUtxos,
+                  totalAmount,
+                  calculatedFee: estimatedFee,
+                  actualAmount,
+                  change,
+                };
+              } else {
+                // 🔧 OPTIMIZATION: UTXOs were locked by other transactions
+                foundValidTransaction = true;
+                break; // Break inner loop to retry with fresh UTXO state
+              }
+            }
+            // If actualAmount is significantly less than targetAmount, continue to next UTXO
+            // to try to get closer to the target amount
+            foundValidTransaction = true;
+          }
         }
       }
-      // If we reach here, insufficient funds
-      throw new Error(
-        `Insufficient funds! Available: ${totalAmount}, Estimated fee for ${selectedUtxos.length} and feeRate: ${feeRate}.
-        needed: ${targetAmount + (await estimateFee(selectedUtxos.length, feeRate))}`,
-      );
-    } catch (error) {
-      // Rollback: unlock all locked UTXOs on failure
-      UtxoManager.unlockUtxos(lockedUtxos);
-      throw error;
+
+      // If we found a valid transaction but failed to lock, retry with different strategy
+      if (foundValidTransaction) {
+        retryCount++;
+        if (retryCount < MAX_RETRY_ATTEMPTS) {
+          // 🔧 OPTIMIZATION: Exponential backoff with jitter
+          const delayMs = BASE_RETRY_DELAY_MS * Math.pow(2, retryCount - 1) + Math.random() * 50;
+          logger.warn(
+            `Failed to lock selected UTXOs, retrying (${retryCount}/${MAX_RETRY_ATTEMPTS}) after ${delayMs.toFixed(0)}ms delay`,
+          );
+
+          // 🔧 OPTIMIZATION: Switch sorting strategy on retry
+          currentStrategy = (currentStrategy + 1) % sortingStrategies.length;
+          sortedUtxos = availableUtxos.sort(sortingStrategies[currentStrategy]);
+          logger.debug(`Switching to sorting strategy ${currentStrategy} for retry`);
+
+          await new Promise((resolve) => setTimeout(resolve, delayMs));
+          continue; // Retry the while loop
+        }
+      } else {
+        // No valid transaction found with available UTXOs
+        break;
+      }
     }
+
+    // 🔧 OPTIMIZATION: If we reach here, either insufficient funds or max retries exceeded
+    if (retryCount >= MAX_RETRY_ATTEMPTS) {
+      throw new Error(
+        `Failed to select and lock UTXOs after ${MAX_RETRY_ATTEMPTS} attempts. High contention detected - please retry later.`,
+      );
+    }
+
+    // Calculate total available funds for error message
+    const totalAvailable = sortedUtxos
+      .filter((utxo) => !UtxoManager.isLocked(utxo.txid, utxo.vout))
+      .reduce((sum, utxo) => sum + utxo.value, 0);
+    const estimatedFeeForError = await this.getCachedFee(1, feeRate); // Minimum fee estimate
+
+    throw new Error(
+      `Insufficient funds! Available: ${totalAvailable}, Needed: ${targetAmount + estimatedFeeForError}, Estimated Fee: ${estimatedFeeForError}, Dust threshold: ${dustThreshold}`,
+    );
   }
 
   /**
@@ -402,7 +691,9 @@ class BitcoinTransactionBuilder {
     });
 
     const results = await Promise.all(utxoPromises);
-    return results.filter((utxo): utxo is Utxo => utxo !== null);
+    const filteredResults = results.filter((utxo): utxo is Utxo => utxo !== null);
+    logger.info(`Filtered ${filteredResults.length} valid UTXOs from ${utxos.length} total UTXOs`);
+    return filteredResults;
   }
 
   /**
@@ -415,6 +706,9 @@ class BitcoinTransactionBuilder {
    */
   private validateUtxo(userAddress: string, vaultAddress: string, utxo: Utxo, txDetails: any): boolean {
     try {
+      if (!txDetails) {
+        return false;
+      }
       // Case 1: Direct deposit from user
       if (txDetails.vin?.some((input: any) => input.prevout?.scriptpubkey_address === userAddress)) {
         return true;
@@ -429,8 +723,8 @@ class BitcoinTransactionBuilder {
       }
 
       return false;
-    } catch {
-      logger.error(`Error in validateUtxo for ${utxo.txid}:${utxo.vout}`);
+    } catch (error) {
+      logger.error(`Error in validateUtxo for ${utxo.txid}:${utxo.vout}:`, error);
       return false;
     }
   }
@@ -456,33 +750,118 @@ class BitcoinTransactionBuilder {
   }
 
   /**
-   * Sign and broadcast transaction
+   * Sign and broadcast transaction with pre-validated signing key and MFA support
    * @param psbt PSBT instance to sign
-   * @param fromAddress Source address for signing key lookup
+   * @param signingKey Pre-validated signing key
+   * @param nonce Nonce for MFA tracking
    * @returns Promise resolving to transaction ID
    */
-  private async signAndBroadcast(psbt: bc.Psbt, fromAddress: string): Promise<string> {
-    // Create CubeSigner client
-    const client = await createCubeSignerClientWithDefault(cubeSignerConfig.CUBE_SIGNER_TOKEN);
-    if (!client) {
-      throw new Error("Failed to create CubeSigner client");
+  private async signAndBroadcastWithKey(psbt: bc.Psbt, signingKey: cs.Key, nonce: bigint): Promise<string> {
+    try {
+      // Use the already initialized MFA manager from class instance
+      if (!this.mfaManager) {
+        throw new Error("MFA manager not initialized - this should not happen");
+      }
+
+      // Sign transaction with MFA support
+      const signedTx = await this.mfaManager.signPsbtWithMfa(psbt, signingKey, nonce);
+
+      // Broadcast transaction
+      const txid = await postTransaction(this.baseUrl, signedTx);
+      logger.info(`broadcast btc transaction successful. txid: ${txid}`);
+
+      // Update MFA status to reflect successful broadcast
+      // Find the MFA attempt to get the MFA ID for status update
+      const mfaAttempt = await this.mfaManager.findActiveMfaAttempt(nonce);
+      if (mfaAttempt) {
+        await this.mfaManager.updateMfaStatus(mfaAttempt.mfa_id, MfaStatus.BROADCAST_SUCCESS);
+      }
+
+      return txid;
+    } catch (error) {
+      logger.error("Error in signAndBroadcastWithKey:", error);
+
+      // Update MFA status to reflect broadcast failure if MFA was involved
+      try {
+        if (this.mfaManager) {
+          const mfaAttempt = await this.mfaManager.findActiveMfaAttempt(nonce);
+          if (mfaAttempt) {
+            await this.mfaManager.updateMfaStatus(mfaAttempt.mfa_id, MfaStatus.BROADCAST_FAILED);
+          }
+        }
+      } catch (statusError) {
+        logger.warn("Failed to update MFA status after broadcast error:", statusError);
+      }
+
+      throw error;
     }
+  }
 
-    // Get signing key
-    const keys = await client.sessionKeys();
-    const signingKey = keys.find((key) => key.materialId === fromAddress);
-    if (!signingKey) {
-      throw new Error(`No signing key found for address ${fromAddress}`);
+  /**
+   * Resume MFA transaction flow for system crash recovery
+   * @param activeMfa Active MFA attempt from database
+   * @param mfaManager Initialized MFA manager
+   * @param signingKey Pre-validated signing key
+   * @param params Transaction parameters
+   * @returns Promise resolving to transaction ID
+   */
+  private async resumeMfaFlow(
+    activeMfa: any,
+    mfaManager: MfaManager,
+    signingKey: cs.Key,
+    params: TransactionParams,
+  ): Promise<string> {
+    const { mfa_id: mfaId, psbtHex, expires_at: dbExpiresAt } = activeMfa;
+
+    try {
+      // Check if MFA has expired (only database check)
+      const now = new Date();
+      const expiresAt = new Date(dbExpiresAt);
+      if (now > expiresAt) {
+        logger.error(`MFA ${mfaId} has expired (DB: ${expiresAt.toISOString()})`);
+        await mfaManager.updateMfaStatus(mfaId, "expired" as any);
+        throw new Error(`MFA ${mfaId} has expired, will retry on next nonce polling`);
+      }
+
+      if (!psbtHex) {
+        throw new Error(`No stored PSBT for MFA ${mfaId}`);
+      }
+
+      // Restore PSBT from database
+      const psbt = bc.Psbt.fromHex(psbtHex);
+
+      // Phase 1-2: MFA approval and signature completion
+      let mfaReceipt: any;
+      let signedTx: string;
+      try {
+        // Wait for MFA approval
+        mfaReceipt = await mfaManager.waitForMfaApproval(mfaId);
+
+        // Complete signature with MFA receipt
+        signedTx = await mfaManager.completeSignatureWithReceipt(psbt, signingKey, mfaId, mfaReceipt);
+      } catch (error) {
+        logger.error(`MFA preparation failed for ${mfaId}:`, error);
+        throw error;
+      }
+
+      // Phase 3: Broadcast transaction
+      let txid: string;
+      try {
+        txid = await postTransaction(this.baseUrl, signedTx);
+        logger.info(`MFA completion successful - broadcast BTC transaction with txid: ${txid}`);
+
+        // Update MFA status to broadcast success
+        await mfaManager.updateMfaStatus(mfaId, "broadcast_success" as any);
+        return txid;
+      } catch (error) {
+        logger.error(`Broadcast failed for MFA ${mfaId}:`, error);
+        await mfaManager.updateMfaStatus(mfaId, "broadcast_failed" as any);
+        throw error;
+      }
+    } catch (error) {
+      logger.error(`Error in resumeMfaFlow :`, error);
+      throw error;
     }
-
-    // Sign transaction
-    const signedTx = await signPsbtWithEndpoint(psbt, signingKey);
-
-    // Broadcast transaction
-    const txid = await postTransaction(this.baseUrl, signedTx);
-    logger.info(`broadcast btc transaction  successful. txid: ${txid}`);
-
-    return txid;
   }
 
   /**
@@ -490,31 +869,8 @@ class BitcoinTransactionBuilder {
    */
   public cleanup(): void {
     this.txCache.clear();
-  }
-
-  /**
-   * Execute a function with retry logic and exponential backoff
-   * @param fn Function to execute
-   * @param maxRetries Maximum number of retry attempts
-   * @returns Promise resolving to a function result
-   */
-  private async executeWithRetry<T>(fn: () => Promise<T>, maxRetries: number = 3): Promise<T> {
-    for (let attempt = 1; attempt <= maxRetries; attempt++) {
-      try {
-        return await fn();
-      } catch (error) {
-        if (attempt === maxRetries) {
-          throw error;
-        }
-
-        // Exponential backoff
-        const delay = Math.pow(2, attempt) * 1000;
-        await new Promise((resolve) => setTimeout(resolve, delay));
-
-        logger.warn(`Attempt ${attempt} failed, retrying in ${delay}ms:`, error);
-      }
-    }
-    throw new Error("Max retries exceeded");
+    // Reset MFA manager for next transaction
+    this.mfaManager = null;
   }
 }
 
@@ -534,7 +890,9 @@ export async function execBtcPrincipalTransaction(tx: CrossChainTx): Promise<str
         fromAddress,
         toAddress: tx.toAddress || transferConfig.TO_ADDRESS,
         amount: Number(tx.amount),
+        actualAmount: Number(tx.amount),
         dustThreshold: btcConfig.DUST_THRESHOLD,
+        nonce: tx.nonce, // Pass nonce for MFA recovery
       });
     } finally {
       builder.cleanup();
@@ -558,7 +916,9 @@ export async function execBtcRewardTransaction(tx: CrossChainTx): Promise<string
         fromAddress,
         toAddress: tx.toAddress || transferConfig.TO_ADDRESS,
         amount: Number(tx.amount),
+        actualAmount: Number(tx.amount),
         dustThreshold: btcConfig.DUST_THRESHOLD,
+        nonce: tx.nonce, // Pass nonce for MFA recovery
       });
     } finally {
       builder.cleanup();

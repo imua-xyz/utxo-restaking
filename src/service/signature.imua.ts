@@ -46,13 +46,21 @@ export class SignatureImuaSrv {
    * Initializes the CubeSigner client and signer.
    * This method sets up the necessary components for interacting with CubeSigner,
    * including loading the signer session and creating the Ethers.js signer.
+   * Now supports both AWS Lambda rotation and legacy session management.
    * @private
    * @async
    * @throws {Error} If initialization fails.
    */
   private async initializeCubeSigner() {
-    const CUBE_SIGNER_TOKEN = process.env.CUBE_SIGNER_TOKEN ?? csFs.defaultSignerSessionManager();
-    this.cubeSignerClient = await cs.CubeSignerClient.create(CUBE_SIGNER_TOKEN);
+    // Import the updated client creation function
+    const { createCubeSignerClientWithDefault } = await import("../cubist/csClient");
+
+    // Use the enhanced client creation method that supports AWS Lambda rotation
+    this.cubeSignerClient = await createCubeSignerClientWithDefault(process.env.CUBE_SIGNER_TOKEN);
+
+    if (!this.cubeSignerClient) {
+      throw new Error("Failed to create CubeSigner client - check configuration and authentication");
+    }
 
     // Assuming you have a way to determine the user's Ethereum address (e.g., from configuration or user input).
     // Replace 'FROM_ADDRESS' with the actual address.
