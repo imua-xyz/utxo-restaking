@@ -10,6 +10,13 @@ import utxoGatewayABI from "../abi/utxogateway.json";
 import { bech32 } from "bech32";
 
 /**
+ * Interface for parsed OP_RETURN data from Bitcoin transactions
+ */
+interface OpReturnData {
+  imuachainAddressHex: string;
+  validatorAddress: string; // Validator address, empty string if invalid or missing
+}
+/**
  * Service for monitoring Bitcoin transactions
  * This class handles the monitoring of incoming Bitcoin transactions for a specific address,
  * processes them, and stores relevant cross-chain transaction information.
@@ -188,12 +195,11 @@ class MonitorBtcSrv {
    */
   private async runMonitoring(): Promise<void> {
     try {
-      if (!this.timer) {
-        this.logger.info("🔄 MonitorBtcSrv runMonitoring loop active - watching for transactions");
-      }
-      // Clear existing timer (if any)
-      if (this.timer != null) {
+      if (this.timer) {
         clearTimeout(this.timer);
+        this.timer = null;
+      } else {
+        this.logger.info("🔄 MonitorBtcSrv runMonitoring loop active - watching for transactions");
       }
 
       // Set up a timeout timer to prevent the process from hanging indefinitely
@@ -215,7 +221,7 @@ class MonitorBtcSrv {
       await this.monitorTransactions(btcConfig.VAULT_ADDRESS);
 
       // After the operation is complete, clear the timeout timer
-      if (this.timer != null) {
+      if (this.timer) {
         clearTimeout(this.timer);
         this.timer = null;
       }
@@ -263,6 +269,20 @@ class MonitorBtcSrv {
   }
 
   /**
+   * Validates if a string is a valid validator address (bech32 format with 'im' prefix)
+   * @private
+   * @param {string} address - The address to validate
+   * @returns {boolean} True if valid validator address
+   */
+  private isValidValidatorAddress(address: string): boolean {
+    try {
+      const { prefix, words } = bech32.decode(address);
+      return prefix === "im" && words.length > 0;
+    } catch {
+      return false;
+    }
+  }
+  /**
    * Processes transactions for a given Bitcoin address, identifying and saving valid cross-chain transactions.
    * This method filters out transactions based on the following criteria:
    * - Transactions with fewer confirmations than MIN_CONFIRMATIONS
@@ -282,10 +302,9 @@ class MonitorBtcSrv {
         this.startFromTxId || undefined,
       );
       const currentHeight = await getBlockHeight(btcConfig.BITCOIN_RPC);
-      console.log(`debug, current height: ${currentHeight}`);
-
-      this.logger.info(`block height tip: ${currentHeight}`);
-      transactions.forEach((tx) => this.logger.info(`get tx: ${tx.txid}, with height: ${tx.status.block_height}`));
+      this.logger.info(
+        `block height tip: ${currentHeight}. Retrieved ${transactions.length} transactions for processing`,
+      );
 
       // First filter confirmed transactions with minimum confirmations
       const safelyFinalizedTxs = transactions.filter(
@@ -310,7 +329,10 @@ class MonitorBtcSrv {
 
       let nextNonce = BigInt(this.startFromNonce || 0) + BigInt(1);
       for (const tx of safelyFinalizedTxs) {
-        if (!this.isValidDepositTransaction(tx)) {
+        // Validate transaction and parse OP_RETURN data in one step
+        const opReturnData = this.isValidDepositTransaction(tx);
+        if (!opReturnData) {
+          this.logger.debug(`Invalid deposit transaction: ${tx.txid}`);
           continue;
         }
 
@@ -323,12 +345,10 @@ class MonitorBtcSrv {
           continue;
         }
 
-        const opReturnOutput = tx.vout.find((output: any) => output.scriptpubkey_type === "op_return");
-        const hexOpReturnData = opReturnOutput.scriptpubkey.slice(4); // Already a hex string
-
         this.logger.info(
           `Processing deposit transaction ${tx.txid} with nonce ${nextNonce} ` +
-            `(block ${tx.status.block_height}, index ${tx.status.txIndex})`,
+            `(block ${tx.status.block_height}, index ${tx.status.txIndex})` +
+            `${opReturnData.validatorAddress ? `, validator: ${opReturnData.validatorAddress}` : ""}`,
         );
 
         const crossChainTx: CrossChainTx = {
@@ -338,12 +358,13 @@ class MonitorBtcSrv {
           fromChain: ClientChain.BTC,
           toChain: ClientChain.IMUA,
           fromAddress: tx.vin[0].prevout.scriptpubkey_address,
-          toAddress: `0x${hexOpReturnData}`, // Use hex string directly with '0x` prefix
+          toAddress: opReturnData.imuachainAddressHex, // Use parsed address from validation
           vaultAddress: btcConfig.VAULT_ADDRESS,
           amount: vaultOutput.value,
           fee: tx.fee,
           txTime: new Date(tx.status.block_time * 1000),
           status: "pending",
+          validatorAddress: opReturnData.validatorAddress || "", // Include validator address
         };
 
         await this.saveCrossChainTx(crossChainTx);
@@ -462,25 +483,7 @@ class MonitorBtcSrv {
   }
 
   /**
-   * Load processed transaction tags from the database
-   * This method retrieves all previously processed transaction tags from the database
-   * and adds them to the in-memory set of processed transactions.
-   * @private
-   * @returns {Promise<void>}
-   */
-  private async loadProcessedTxs(): Promise<void> {
-    try {
-      const rows = await DBHelper.queryMysql("SELECT tx_tag FROM t_deposit_btc_txs");
-      rows.forEach((row: { tx_tag: string }) => {
-        this.processedTxs.add(row.tx_tag);
-      });
-      this.logger.info(`Loaded ${rows.length} txTags from database.`);
-    } catch (error) {
-      this.logger.error("Error loading txTags from database:", { error });
-    }
-  }
 
-  /**
    * Save cross-chain transaction to the database
    * This method inserts a new cross-chain transaction record into the database.
    * @private
@@ -492,7 +495,7 @@ class MonitorBtcSrv {
       await DBHelper.queryMysql(
         "INSERT INTO t_deposit_btc_txs (nonce, tx_id, vout, from_chain," +
           " to_chain, from_address, to_address,vault_address, amount, fee," +
-          " tx_time, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          " tx_time, status, validator_address) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         [
           tx.nonce,
           tx.txId,
@@ -506,6 +509,7 @@ class MonitorBtcSrv {
           tx.fee,
           tx.txTime,
           tx.status,
+          tx.validatorAddress, // Save validator address or null if empty
         ],
       );
     } catch (error) {
@@ -671,16 +675,22 @@ class MonitorBtcSrv {
     }
   }
 
-  private isValidDepositTransaction(tx: any): boolean {
+  /**
+   * Validates a Bitcoin deposit transaction and extracts OP_RETURN data
+   * @private
+   * @param {any} tx - The Bitcoin transaction to validate
+   * @returns {OpReturnData | null} Parsed OP_RETURN data if valid, null if invalid
+   */
+  private isValidDepositTransaction(tx: any): OpReturnData | null {
     // Skip if not confirmed or not enough confirmations
     if (!tx.status.confirmed || !tx.status.block_height) {
-      return false;
+      return null;
     }
 
     // Check if it's from vault (should not be)
     const isFromVault = tx.vin.some((input: any) => input.prevout.scriptpubkey_address === btcConfig.VAULT_ADDRESS);
     if (isFromVault) {
-      return false;
+      return null;
     }
 
     // Check if there's exactly one output to vault with minimum amount
@@ -688,50 +698,176 @@ class MonitorBtcSrv {
       (output: any) => output.scriptpubkey_address === btcConfig.VAULT_ADDRESS && output.value >= this.MIN_AMOUNT,
     );
     if (vaultOutputs.length !== 1) {
-      this.logger.info(`Invalid number of vault outputs in tx ${tx.txid}: ${vaultOutputs.length}`);
-      return false;
+      this.logger.debug(`Invalid number of vault outputs in tx ${tx.txid}: ${vaultOutputs.length}`);
+      return null;
     }
 
-    // Check if there's exactly one OP_RETURN output with valid EVM address
+    // Check if there's exactly one OP_RETURN output
     const opReturnOutputs = tx.vout.filter((output: any) => output.scriptpubkey_type === "op_return");
     if (opReturnOutputs.length !== 1) {
-      this.logger.info(`Invalid number of OP_RETURN outputs in tx ${tx.txid}: ${opReturnOutputs.length}`);
-      return false;
+      this.logger.debug(`Invalid number of OP_RETURN outputs in tx ${tx.txid}: ${opReturnOutputs.length}`);
+      return null;
     }
 
     const opReturnOutput = opReturnOutputs[0];
-    // scriptpubkey format: "6a14{20 bytes}"
-    // 6a is OP_RETURN
-    // 14 is the length (20 in decimal)
-    // followed by 20 bytes of data
-    const hexOpReturnData = opReturnOutput.scriptpubkey.slice(4); // Skip "6a14"
-    if (hexOpReturnData.length !== 40) {
-      // 20 bytes = 40 hex characters
-      this.logger.info(`Invalid OP_RETURN data length in tx ${tx.txid}: ${hexOpReturnData.length}`);
-      return false;
+
+    // Parse OP_RETURN data inline (includes ethers.isAddress validation)
+    const opReturnData = this.parseOpReturnDataInline(opReturnOutput.scriptpubkey, tx.txid);
+    if (!opReturnData) {
+      return null;
     }
 
-    // Verify the data is a valid hex string
-    if (!/^[0-9a-fA-F]{40}$/.test(hexOpReturnData)) {
-      this.logger.info(`Invalid OP_RETURN hex data in tx ${tx.txid}: ${hexOpReturnData}`);
-      return false;
+    // Log validator address if present
+    if (opReturnData.validatorAddress) {
+      this.logger.debug(`Transaction ${tx.txid} includes validator address: ${opReturnData.validatorAddress}`);
     }
 
-    return true;
+    return opReturnData;
   }
 
   /**
-   * Converts Satoshi to BTC
+   * Parse and validate OP_RETURN data from Bitcoin transaction output (inline version)
+   * Compatible with both formats:
+   * 1. Original format: 6a14{20 bytes imuachain} (only imua address)
+   * 2. Extended format: 6a3d{20 bytes imuachain}{41 bytes validator} (imua + validator addresses)
+   *
    * @private
-   * @param {string | number} satoshi - The amount of Satoshi to convert
-   * @returns {BigNumber} The converted amount in BTC, rounded to 8 decimal places
-   * @description
-   * This function converts Satoshi (the smallest unit of Bitcoin) to BTC.
-   * The conversion uses the BigNumber library to ensure precision,
-   * and the result is rounded to 8 decimal places.
+   * @param {string} scriptPubKey - The scriptPubKey from OP_RETURN output
+   * @param {string} [txid] - Optional transaction ID for logging
+   * @returns {OpReturnData | null} Parsed OP_RETURN data or null if invalid
    */
-  private satoshiToBTC(satoshi: string | number): BigNumber {
-    return BigNumber(satoshi).shiftedBy(-btcConfig.BTC_DECIMALS);
+  private parseOpReturnDataInline(scriptPubKey: string, txid?: string): OpReturnData | null {
+    // Check if it starts with OP_RETURN prefix
+    if (!scriptPubKey.startsWith("6a")) {
+      if (txid) {
+        this.logger.debug(
+          `Invalid OP_RETURN prefix in tx ${txid}. Expected transaction format: OP_RETURN with IMUA address (20 bytes) or IMUA address + validator address (61 bytes total).`,
+        );
+      }
+      return null;
+    }
+    // Extract length byte and data
+    if (scriptPubKey.length < 6) {
+      if (txid) {
+        this.logger.debug(
+          `OP_RETURN too short in tx ${txid}. Minimum required: 6 characters (OP_RETURN + length + data).`,
+        );
+      }
+      return null;
+    }
+    const lengthHex = scriptPubKey.slice(2, 4);
+    const length = parseInt(lengthHex, 16);
+    const hexOpReturnData = scriptPubKey.slice(4);
+    // Validate data length matches declared length
+    if (hexOpReturnData.length !== length * 2) {
+      if (txid) {
+        this.logger.debug(
+          `OP_RETURN data length mismatch in tx ${txid}: expected ${length * 2}, got ${hexOpReturnData.length}. Ensure the OP_RETURN data matches the declared length.`,
+        );
+      }
+      return null;
+    }
+    // Handle different formats based on data length
+    if (length === 20) {
+      // Original format: only IMUA address (20 bytes)
+      const imuachainAddressHex = ("0x" + hexOpReturnData).toLowerCase();
+      // Validate IMUA address format using ethers.isAddress
+      if (!ethers.isAddress(imuachainAddressHex)) {
+        if (txid) {
+          this.logger.debug(
+            `Invalid IMUA address format in tx ${txid}: ${imuachainAddressHex}. Expected valid Ethereum address format (0x + 40 hex characters).`,
+          );
+        }
+        return null;
+      }
+      return {
+        imuachainAddressHex,
+        validatorAddress: "", // Empty string when no validator address
+      };
+    } else if (length === 61) {
+      // Extended format: IMUA address (20 bytes) + validator address (41 bytes)
+      const imuachainAddressHex = ("0x" + hexOpReturnData.slice(0, 40)).toLowerCase();
+      // Validate IMUA address format using ethers.isAddress
+      if (!ethers.isAddress(imuachainAddressHex)) {
+        if (txid) {
+          this.logger.debug(
+            `Invalid IMUA address format in tx ${txid}: ${imuachainAddressHex}. Expected valid Ethereum address format (0x + 40 hex characters).`,
+          );
+        }
+        return null;
+      }
+      const validatorAddressHex = hexOpReturnData.slice(40);
+      try {
+        // 🔧 FIX: Safe validator address decoding with proper validation
+        const bytes = Buffer.from(validatorAddressHex, "hex");
+        // Check if the bytes contain only printable ASCII characters (bech32 addresses should be ASCII)
+        for (let i = 0; i < bytes.length; i++) {
+          const byte = bytes[i];
+          if (byte < 32 || byte > 126) {
+            // Outside printable ASCII range
+            if (txid) {
+              this.logger.debug(
+                `Invalid validator address encoding in tx ${txid}: contains non-printable characters at position ${i}.`,
+              );
+            }
+            return {
+              imuachainAddressHex,
+              validatorAddress: "",
+            };
+          }
+        }
+        // Use TextDecoder with fatal flag to catch encoding errors
+        const validatorAddress = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+        // Additional format validation - bech32 addresses should only contain alphanumeric characters
+        if (!/^[a-zA-Z0-9]+$/.test(validatorAddress)) {
+          if (txid) {
+            this.logger.debug(
+              `Invalid validator address characters in tx ${txid}: ${validatorAddress}. Expected alphanumeric characters only.`,
+            );
+          }
+          return {
+            imuachainAddressHex,
+            validatorAddress: "",
+          };
+        }
+        // Validate the validator address format (should be bech32 with 'im' prefix)
+        if (!this.isValidValidatorAddress(validatorAddress)) {
+          if (txid) {
+            this.logger.debug(
+              `Invalid validator address format in tx ${txid}: ${validatorAddress}. Expected bech32 format with 'im' prefix (e.g., im1qfvcnh0acfywk0k5ew0ppwpev9plmrxjxa5h3da).`,
+            );
+          }
+          // Return with empty validator address when invalid
+          return {
+            imuachainAddressHex,
+            validatorAddress: "",
+          };
+        }
+        return {
+          imuachainAddressHex,
+          validatorAddress,
+        };
+      } catch (error) {
+        if (txid) {
+          this.logger.debug(
+            `Error decoding validator address in tx ${txid}: ${error instanceof Error ? error.message : String(error)}. Check validator address encoding and format.`,
+          );
+        }
+        // Return with empty validator address when conversion fails
+        return {
+          imuachainAddressHex,
+          validatorAddress: "",
+        };
+      }
+    } else {
+      // Unsupported format
+      if (txid) {
+        this.logger.debug(
+          `Unsupported OP_RETURN data length in tx ${txid}: ${length} bytes. Supported formats: 20 bytes (IMUA address only) or 61 bytes (IMUA address + validator address).`,
+        );
+      }
+      return null;
+    }
   }
 }
 

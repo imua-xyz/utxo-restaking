@@ -34,10 +34,12 @@ CREATE TABLE `t_deposit_btc_txs` (
     `fee` BIGINT UNSIGNED NOT NULL,     -- in satoshis
     `tx_time` DATETIME NOT NULL,
     `status` ENUM('pending', 'processing','success', 'failed') NOT NULL,
+    `validator_address` VARCHAR(255) DEFAULT NULL,  -- Optional validator address for staking delegations
     `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     UNIQUE KEY `idx_nonce` (`nonce`),
-    UNIQUE KEY `idx_tx_id_vout` (`tx_id`, `vout`)
+    UNIQUE KEY `idx_tx_id_vout` (`tx_id`, `vout`),
+    INDEX `idx_validator_address` (`validator_address`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Table: t_deposit_imua_txs

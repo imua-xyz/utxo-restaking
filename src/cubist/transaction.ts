@@ -7,7 +7,7 @@ import { getNetworkFromAddress, estimateFee, type Utxo, addInputBasedOnAddressTy
 import { getFeeRate, getUtxos, postTransaction, getTransactionDetails } from "../network/network";
 import { transferConfig, cubeSignerConfig, btcConfig } from "../config/config";
 import { createCubeSignerClient } from "./csClient";
-import { MfaManager, MfaStatus } from "./mfaManager";
+import { MfaManager, MfaStatus, MfaAttempt } from "./mfaManager";
 import { CrossChainTx } from "../types/crossChainTxTypes";
 import logger from "../utils/proxyLogger";
 
@@ -806,7 +806,7 @@ class BitcoinTransactionBuilder {
    * @returns Promise resolving to transaction ID
    */
   private async resumeMfaFlow(
-    activeMfa: any,
+    activeMfa: MfaAttempt,
     mfaManager: MfaManager,
     signingKey: cs.Key,
     params: TransactionParams,
@@ -816,10 +816,10 @@ class BitcoinTransactionBuilder {
     try {
       // Check if MFA has expired (only database check)
       const now = new Date();
-      const expiresAt = new Date(dbExpiresAt);
+      const expiresAt = dbExpiresAt;
       if (now > expiresAt) {
         logger.error(`MFA ${mfaId} has expired (DB: ${expiresAt.toISOString()})`);
-        await mfaManager.updateMfaStatus(mfaId, "expired" as any);
+        await mfaManager.updateMfaStatus(mfaId, MfaStatus.EXPIRED);
         throw new Error(`MFA ${mfaId} has expired, will retry on next nonce polling`);
       }
 
@@ -851,7 +851,7 @@ class BitcoinTransactionBuilder {
         logger.info(`MFA completion successful - broadcast BTC transaction with txid: ${txid}`);
 
         // Update MFA status to broadcast success
-        await mfaManager.updateMfaStatus(mfaId, "broadcast_success" as any);
+        await mfaManager.updateMfaStatus(mfaId, MfaStatus.BROADCAST_SUCCESS);
         return txid;
       } catch (error) {
         logger.error(`Broadcast failed for MFA ${mfaId}:`, error);
