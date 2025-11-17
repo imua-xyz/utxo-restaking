@@ -32,6 +32,8 @@ class MonitorBtcSrv {
   private utxoGateway: ethers.Contract;
   private startFromNonce: bigint | null = null;
   private startFromTxId: string | null = null;
+  private readonly allowImuaRpcSync = imuaChainConfig.IS_IMUA_RPC_AVAILABLE;
+  private isImuaRpcAvailable = this.allowImuaRpcSync;
 
   /**
    * Constructor for MonitorBtcSrv
@@ -146,6 +148,66 @@ class MonitorBtcSrv {
         stack: error instanceof Error ? error.stack : undefined,
       });
     }
+  }
+
+  /**
+   * Attempts to read the current IMUA contract state.
+   * @private
+   */
+  private async fetchContractState(): Promise<{ nonce: bigint; txId: string | null }> {
+    const nonce = await this.utxoGateway.inboundNonce(ClientChainId[ClientChain.BTC]);
+    let txId: string | null = null;
+
+    if (nonce > 0n) {
+      const txIdBytes = await this.utxoGateway.nonceToClientTxId(ClientChainId[ClientChain.BTC], nonce);
+      if (txIdBytes.length === 0) {
+        throw new Error(`No client tx id found for nonce ${nonce}`);
+      }
+      txId = ethers.hexlify(txIdBytes).slice(2);
+    }
+
+    return { nonce, txId };
+  }
+
+  /**
+   * Handles IMUA RPC availability transitions.
+   * @private
+   */
+  private handleImuaRpcStatusChange(isAvailable: boolean, error?: unknown): void {
+    if (this.isImuaRpcAvailable === isAvailable) {
+      if (!isAvailable && error) {
+        const message = error instanceof Error ? error.message : String(error);
+        this.logger.debug("IMUA RPC still unavailable", { error: message });
+      }
+      return;
+    }
+
+    this.isImuaRpcAvailable = isAvailable;
+    if (isAvailable) {
+      this.logger.info("IMUA RPC connection restored. Resuming contract synchronized mode.");
+    } else {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.warn("IMUA RPC unavailable. Running BTC monitor in degraded mode (local state only).", {
+        error: message,
+      });
+    }
+  }
+
+  /**
+   * Sets monitoring start state based on local database when IMUA RPC cannot be used.
+   * @private
+   */
+  private async setStateFromLocal(localMaxNonce: bigint | null, reason: string): Promise<void> {
+    if (localMaxNonce === null) {
+      this.startFromNonce = 0n;
+      this.startFromTxId = null;
+      this.logger.info(`${reason} Starting from nonce 0 until IMUA RPC becomes available.`);
+      return;
+    }
+
+    this.startFromNonce = localMaxNonce;
+    this.startFromTxId = await this.getClientTxIdByNonce(ClientChain.BTC, localMaxNonce);
+    this.logger.info(`${reason} Using local state: nonce ${localMaxNonce.toString()}.`);
   }
   /**
    * Stops the MonitorBtcSrv.
@@ -566,37 +628,37 @@ class MonitorBtcSrv {
    */
   private async init(): Promise<void> {
     try {
-      // Get contract state
-      const contractNonce = await this.utxoGateway.inboundNonce(ClientChainId[ClientChain.BTC]);
-      let contractTxId: string | null = null;
-      if (contractNonce > 0) {
-        const txIdBytes = await this.utxoGateway.nonceToClientTxId(ClientChainId[ClientChain.BTC], contractNonce);
-        if (txIdBytes.length === 0) {
-          throw new Error(`No client tx id found for nonce ${contractNonce}`);
-        }
-        contractTxId = ethers.hexlify(txIdBytes).slice(2); // Remove '0x' prefix
-      }
-
-      // Get local DB state
       const localMaxNonce = await this.getMaxNonce();
 
-      if (localMaxNonce === null) {
-        // Local DB empty, use contract state
-        this.startFromNonce = contractNonce;
-        this.startFromTxId = contractTxId;
-        this.logger.info(`Starting from contract state: nonce ${contractNonce}`);
+      if (!this.allowImuaRpcSync) {
+        this.handleImuaRpcStatusChange(false, "IMUA RPC disabled via configuration.");
+        await this.setStateFromLocal(localMaxNonce, "IMUA RPC disabled via configuration.");
         return;
       }
 
-      // Always start from the higher nonce
-      if (localMaxNonce > contractNonce) {
-        this.startFromNonce = localMaxNonce;
-        this.startFromTxId = await this.getClientTxIdByNonce(ClientChain.BTC, localMaxNonce);
-        this.logger.info(`Starting from local state: nonce ${localMaxNonce}`);
-      } else {
-        this.startFromNonce = contractNonce;
-        this.startFromTxId = contractTxId;
-        this.logger.info(`Starting from contract state: nonce ${contractNonce}`);
+      try {
+        const { nonce: contractNonce, txId: contractTxId } = await this.fetchContractState();
+        this.handleImuaRpcStatusChange(true);
+
+        if (localMaxNonce === null) {
+          this.startFromNonce = contractNonce;
+          this.startFromTxId = contractTxId;
+          this.logger.info(`Starting from contract state: nonce ${contractNonce}`);
+          return;
+        }
+
+        if (localMaxNonce > contractNonce) {
+          this.startFromNonce = localMaxNonce;
+          this.startFromTxId = await this.getClientTxIdByNonce(ClientChain.BTC, localMaxNonce);
+          this.logger.info(`Starting from local state: nonce ${localMaxNonce}`);
+        } else {
+          this.startFromNonce = contractNonce;
+          this.startFromTxId = contractTxId;
+          this.logger.info(`Starting from contract state: nonce ${contractNonce}`);
+        }
+      } catch (contractError) {
+        this.handleImuaRpcStatusChange(false, contractError);
+        await this.setStateFromLocal(localMaxNonce, "IMUA RPC unavailable. Falling back to local state.");
       }
     } catch (error) {
       this.logger.error("Error in initializing btcMonitor:", {
