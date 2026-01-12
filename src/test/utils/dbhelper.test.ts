@@ -34,10 +34,8 @@ describe("DBHelper", () => {
     try {
       // Drop the test table
       await DBHelper.queryMysql("DROP TABLE IF EXISTS test_deposit_btc_txs");
-      // Close the database connection pool
-      if (DBHelper["dbPool"]) {
-        await DBHelper["dbPool"].end();
-      }
+      // Close the database connection pool using the new close() method
+      await DBHelper.close();
     } catch (error) {
       console.error("Teardown error:", error);
     } finally {
@@ -97,5 +95,36 @@ describe("DBHelper", () => {
   it("should handle query errors", async () => {
     // Test error handling by querying a non-existent table
     await expect(DBHelper.queryMysql("SELECT * FROM non_existent_table")).rejects.toThrow();
+  });
+
+  it("should prevent queries after pool is closing", async () => {
+    // Set isClosing flag to true to simulate closing state
+    DBHelper["isClosing"] = true;
+
+    // Attempt to query should throw an error
+    await expect(DBHelper.queryMysql("SELECT 1")).rejects.toThrow("Database pool is closing, cannot execute query");
+
+    // Reset the flag for subsequent tests
+    DBHelper["isClosing"] = false;
+  });
+
+  it("should allow multiple calls to close() (idempotent)", async () => {
+    // Mock the dbPool to avoid actually closing the real pool during test
+    const originalPool = DBHelper["dbPool"];
+    const mockEnd = jest.fn((callback) => callback(null));
+    DBHelper["dbPool"] = { end: mockEnd } as any;
+    DBHelper["isClosing"] = false;
+
+    // First call should work
+    await DBHelper.close();
+    expect(mockEnd).toHaveBeenCalledTimes(1);
+
+    // Second call should not call end() again (idempotent)
+    await DBHelper.close();
+    expect(mockEnd).toHaveBeenCalledTimes(1);
+
+    // Restore original pool
+    DBHelper["dbPool"] = originalPool;
+    DBHelper["isClosing"] = false;
   });
 });
