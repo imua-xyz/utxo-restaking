@@ -1808,10 +1808,20 @@ export class CrossChainTxSrv {
         }
       };
 
+      // Close database connection pool gracefully (5s timeout built-in)
+      const closeDatabasePool = async () => {
+        try {
+          await DBHelper.close();
+        } catch (error) {
+          this.logger.error("Error closing database pool:", error);
+        }
+      };
+
       // Execute all cleanup tasks in sequence
       Promise.resolve()
         .then(closeImuaProvider)
         .then(removeContractListeners)
+        .then(closeDatabasePool) // Added: graceful database shutdown
         .then(() => {
           this.logger.info("CrossChainTxSrv stopped successfully");
         })
@@ -1820,10 +1830,10 @@ export class CrossChainTxSrv {
           throw error; // Re-throw to ensure process exits with error code
         })
         .finally(() => {
-          // Add a small delay to ensure logs are written, and connections are closed
+          // Wait 6s for logs flush and cleanup (> 5s DBHelper.close timeout)
           setTimeout(() => {
             process.exit(0);
-          }, 1000);
+          }, 6000);
         });
     } catch (error) {
       this.logger.error("Critical error during shutdown:", error);

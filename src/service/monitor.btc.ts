@@ -219,13 +219,29 @@ class MonitorBtcSrv {
       clearTimeout(this.timer);
       this.timer = null;
     }
-    // Disconnect client if connected
-    const disconnectPromise = Promise.resolve();
 
-    disconnectPromise.then(() => {
-      this.logger.info("BTC Monitor stopped");
-      setTimeout(() => process.exit(0), 1000);
-    });
+    // Close database connection pool gracefully (5s timeout built-in)
+    const closeDatabasePool = async () => {
+      try {
+        await DBHelper.close();
+      } catch (error) {
+        this.logger.error("Error closing database pool:", error);
+      }
+    };
+
+    // Execute cleanup tasks in sequence
+    Promise.resolve()
+      .then(closeDatabasePool)
+      .then(() => {
+        this.logger.info("BTC Monitor stopped successfully");
+      })
+      .catch((error) => {
+        this.logger.error("Error during shutdown:", error);
+      })
+      .finally(() => {
+        // Wait 6s for logs flush and cleanup (> 5s DBHelper.close timeout)
+        setTimeout(() => process.exit(0), 6000);
+      });
   }
 
   /**

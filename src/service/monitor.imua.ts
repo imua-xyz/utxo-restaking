@@ -112,10 +112,19 @@ class MonitorImuaSrv {
         }
         // ethers.JsonRpcProvider does not require explicit closing
       };
-      // 4. Execute all cleanup tasks in sequence
+      // 4. Close database connection pool gracefully (5s timeout built-in)
+      const closeDatabasePool = async () => {
+        try {
+          await DBHelper.close();
+        } catch (error) {
+          this.logger.error("Error closing database pool:", error);
+        }
+      };
+      // 5. Execute all cleanup tasks in sequence
       Promise.resolve()
         .then(closeImuaProvider)
         .then(removeContractListeners)
+        .then(closeDatabasePool) // Added: graceful database shutdown
         .then(async () => {
           this.logger.info("MonitorImuaSrv stopped gracefully");
         })
@@ -125,10 +134,10 @@ class MonitorImuaSrv {
           throw error;
         })
         .finally(() => {
-          // Add a small delay to ensure logs are written, and connections are closed
+          // Wait 6s for logs flush and cleanup (> 5s DBHelper.close timeout)
           setTimeout(() => {
             process.exit(0);
-          }, 1000);
+          }, 6000);
         });
     } catch (error) {
       this.logger.error("Critical error during shutdown:", error);
