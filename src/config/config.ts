@@ -48,6 +48,13 @@ export const imuaChainConfig = {
   get START_BLOCK_HEIGHT() {
     return parseInt(getEnv("START_BLOCK_HEIGHT", "3")!.trim(), 10);
   },
+  /**
+   * Whether IMUA RPC should be treated as initially available.
+   * Allows disabling IMUA RPC without changing code.
+   */
+  get IS_IMUA_RPC_AVAILABLE() {
+    return getEnv("IS_IMUA_RPC_AVAILABLE", "true")!.trim().toLowerCase() === "true";
+  },
 };
 
 /**

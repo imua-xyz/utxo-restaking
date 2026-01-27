@@ -85,6 +85,9 @@ export interface CrossChainTx {
   /** Transaction status */
   status: string;
 
+  /** Optional: validator address for staking delegations */
+  validatorAddress?: string;
+
   /** Optional: withdraw type: principal or reward */
   type?: string;
 }

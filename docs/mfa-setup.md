@@ -7,6 +7,7 @@ This guide explains how to configure and use MFA signing with CubeSigner in the 
 The application supports MFA (Multi-Factor Authentication) for Bitcoin transaction signing through CubeSigner. **MFA behavior is automatically determined by CubeSigner's policy settings** - the application will automatically handle MFA workflows when CubeSigner requires approval for signing operations.
 
 ### Key Features
+
 - **Automatic MFA Detection**: System automatically detects when CubeSigner requires MFA
 - **Recovery Mechanism**: Built-in recovery for system crashes during MFA approval
 - **Nonce-based Tracking**: MFA attempts are tracked by transaction nonce for consistency
@@ -34,6 +35,7 @@ CubeSigner provides hardware-backed key management with programmable MFA policie
 ```
 
 #### Security Benefits
+
 - **Hardware Security Modules (HSM)**: All cryptographic operations occur in tamper-resistant hardware
 - **Policy-based Access Control**: Fine-grained control over who can approve what transactions
 - **Audit Trail**: Complete logging of all MFA requests and approvals
@@ -161,6 +163,7 @@ When CubeSigner policy doesn't require MFA:
 When CubeSigner policy requires MFA, the withdrawal flow follows a secure, hardware-backed process:
 
 #### Phase 1: Policy Evaluation & MFA Request
+
 1. **Cross-chain service** processes withdrawal request from IMUA to BTC
 2. **Transaction builder** creates PSBT and submits to CubeSigner for signing
 3. **CubeSigner HSM** evaluates the transaction against configured policies
@@ -175,6 +178,7 @@ When CubeSigner policy requires MFA, the withdrawal flow follows a secure, hardw
    - `status`: 'pending'
 
 #### Phase 2: MFA Approval & Hardware Signing
+
 8. **MFA Manager** enters polling mode to monitor approval status
 9. **Authorized Approvers** receive notification through CubeSigner interface
 10. **Approval Review**: Approvers evaluate transaction details against policy requirements
@@ -186,6 +190,7 @@ When CubeSigner policy requires MFA, the withdrawal flow follows a secure, hardw
 16. **Database Update**: Status updated to 'broadcast_success'
 
 #### Recovery & Resilience Mechanisms
+
 - **Crash Recovery**: `findActiveMfaAttempt()` detects pending MFA on restart
 - **State Restoration**: `resumeMfaFlow()` continues interrupted MFA workflows
 - **PSBT Recovery**: Serialized PSBT restored from database for continuation
@@ -193,6 +198,7 @@ When CubeSigner policy requires MFA, the withdrawal flow follows a secure, hardw
 - **Audit Trail**: Complete history maintained for compliance
 
 #### Security Guarantees
+
 - **Hardware-backed**: All cryptographic operations in tamper-resistant HSM
 - **Policy Enforcement**: MFA requirements enforced at hardware level
 - **Anti-tampering**: Hardware prevents unauthorized modifications
@@ -401,18 +407,15 @@ LOG_LEVEL=debug
 {
   "best_practices": {
     "amount_thresholds": {
-      "small": "100000",    // 0.001 BTC
-      "medium": "1000000",  // 0.01 BTC
-      "large": "10000000"   // 0.1 BTC
+      "small": "100000", // 0.001 BTC
+      "medium": "1000000", // 0.01 BTC
+      "large": "10000000" // 0.1 BTC
     },
     "time_based": {
       "business_hours": "09:00-18:00",
       "after_hours_mfa": true
     },
-    "destination_whitelist": [
-      "trusted_exchange_address_1",
-      "trusted_wallet_address_2"
-    ]
+    "destination_whitelist": ["trusted_exchange_address_1", "trusted_wallet_address_2"]
   }
 }
 ```
@@ -459,6 +462,7 @@ npm run start-bridge
 The MFA detection and handling is implemented across several key components:
 
 #### Core MFA Components
+
 - **`src/cubist/mfaManager.ts`** - `MfaManager` class for MFA lifecycle management
   - `signPsbtWithMfa()` - Two-phase PSBT signing with MFA support
   - `waitForMfaApproval()` - Polling mechanism with configurable timeout
@@ -466,6 +470,7 @@ The MFA detection and handling is implemented across several key components:
   - `createMfaAttempt()` - Stores MFA state for crash recovery
 
 #### Transaction Flow Integration
+
 - **`src/cubist/transaction.ts`** - Bitcoin transaction building with MFA
   - `BitcoinTransactionBuilder.buildTransaction()` - Main entry point
   - `initializeCubeSignerWithMfa()` - Client and MFA manager setup
@@ -473,12 +478,14 @@ The MFA detection and handling is implemented across several key components:
   - `execBtcPrincipalTransaction()` / `execBtcRewardTransaction()` - Public APIs
 
 #### Cross-Chain Service Integration
+
 - **`src/service/crosschain.tx.ts`** - Withdrawal processing orchestration
   - `processWithdrawTransactionWithRetries()` - Retry logic with MFA support
   - `sendBtcTransaction()` - Routes to appropriate transaction type
   - `executeBtcTransaction()` - Determines principal vs reward transaction
 
 #### Database Schema
+
 - **`bitcoin_mfa_attempts` table** - MFA state persistence
   - `nonce` - Transaction identifier (BigInt)
   - `mfa_id` - CubeSigner MFA request ID
@@ -488,6 +495,7 @@ The MFA detection and handling is implemented across several key components:
   - `transaction_data` - Additional transaction metadata
 
 #### Status Management
+
 - **`src/utils/statusManager.ts`** - Centralized status tracking
   - `CrossChainStatusManager.updateWithdrawStatus()` - Phase-based status updates
   - `WithdrawPhase.MFA_PROCESSING` - Dedicated MFA phase tracking
