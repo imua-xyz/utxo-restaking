@@ -220,7 +220,7 @@ class MonitorBtcSrv {
       this.timer = null;
     }
 
-    // Close database connection pool gracefully (5s timeout built-in)
+    // Close database connection pool gracefully
     const closeDatabasePool = async () => {
       try {
         await DBHelper.close();
@@ -239,7 +239,7 @@ class MonitorBtcSrv {
         this.logger.error("Error during shutdown:", error);
       })
       .finally(() => {
-        // Wait 6s for logs flush and cleanup (> 5s DBHelper.close timeout)
+        // Wait for logs flush before exit
         setTimeout(() => process.exit(0), 6000);
       });
   }
@@ -949,5 +949,9 @@ class MonitorBtcSrv {
   }
 }
 
-const monitor = new MonitorBtcSrv(180, 15000, 10000);
-monitor.start();
+// Only start the service when this file is executed directly (e.g. via ts-node),
+// so importing the module in tests does not spawn background loops/timers.
+if (require.main === module) {
+  const monitor = new MonitorBtcSrv(180, 15000, 10000);
+  monitor.start();
+}

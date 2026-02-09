@@ -2,9 +2,6 @@ import { generateInboundNonce } from "../../utils/nonceManager";
 jest.setTimeout(60 * 1000);
 
 describe("generateInboundNonce", () => {
-  afterAll(() => {
-    setTimeout(() => process.exit(1), 6000);
-  });
   it("should generate a nonce based on block number, txId, vout, and owner address", () => {
     const blockNumber = 2821538;
     const txId = "b2c4366e29da536bd1ca5ac1790ba1d3a5e706a2b5e2674dee2678a669432ffc";
@@ -42,7 +39,6 @@ describe("generateInboundNonce", () => {
 
     const nonce1 = generateInboundNonce(blockNumber, txId, vout, ownerAddress);
     const nonce2 = generateInboundNonce(blockNumber, txId, vout, ownerAddress);
-    console.log("nonce1: ", nonce1, "\nnonce2: ", nonce2);
     expect(nonce1).toBe(nonce2);
   });
 });

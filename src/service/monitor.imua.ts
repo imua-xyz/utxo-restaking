@@ -112,7 +112,7 @@ class MonitorImuaSrv {
         }
         // ethers.JsonRpcProvider does not require explicit closing
       };
-      // 4. Close database connection pool gracefully (5s timeout built-in)
+      // 4. Close database connection pool gracefully
       const closeDatabasePool = async () => {
         try {
           await DBHelper.close();
@@ -134,7 +134,7 @@ class MonitorImuaSrv {
           throw error;
         })
         .finally(() => {
-          // Wait 6s for logs flush and cleanup (> 5s DBHelper.close timeout)
+          // Wait for logs flush before exit
           setTimeout(() => {
             process.exit(0);
           }, 6000);
@@ -1049,13 +1049,17 @@ class MonitorImuaSrv {
 }
 
 // Start the monitoring service
-const monitorService = new MonitorImuaSrv(300, 60000, 10000);
-monitorService.start().catch((error) => {
-  const logger = createLogger({
-    serviceName: "imuasrv",
-    logDir: "logs/imuasrv",
-    level: "error",
+// Only start the service when this file is executed directly (e.g. via ts-node),
+// so importing the module in tests does not spawn background loops/timers.
+if (require.main === module) {
+  const monitorService = new MonitorImuaSrv(300, 60000, 10000);
+  monitorService.start().catch((error) => {
+    const logger = createLogger({
+      serviceName: "imuasrv",
+      logDir: "logs/imuasrv",
+      level: "error",
+    });
+    logger.error("Fatal error in Imua Monitor Service:", { error });
+    process.exit(1);
   });
-  logger.error("Fatal error in Imua Monitor Service:", { error });
-  process.exit(1);
-});
+}

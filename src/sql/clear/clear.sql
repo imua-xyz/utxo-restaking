@@ -5,6 +5,7 @@ USE btc_monitor;
 DROP TABLE IF EXISTS t_deposit_btc_txs;
 DROP TABLE IF EXISTS t_deposit_imua_txs;
 DROP TABLE IF EXISTS t_withdraw_imua_txs;
+DROP TABLE IF EXISTS bitcoin_mfa_attempts;
 DROP TABLE IF EXISTS t_withdraw_btc_txs;
 DROP TABLE IF EXISTS t_processed_txs;
 DROP TABLE IF EXISTS t_scanned_imua_blocks;

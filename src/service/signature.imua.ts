@@ -1,6 +1,7 @@
 import { TransactionRequest, Wallet, ethers } from "ethers";
 import { imuaChainConfig } from "../config/config";
 import { StakeMsg, StakeMsgSchema } from "../types/crossChainTxTypes";
+import logger from "../utils/proxyLogger";
 import * as cs from "@cubist-labs/cubesigner-sdk";
 import * as csFs from "@cubist-labs/cubesigner-sdk-fs-storage";
 import { Signer as CsEthersSigner } from "@cubist-labs/cubesigner-sdk-ethers-v6";
@@ -14,6 +15,8 @@ export class SignatureImuaSrv {
   private localWallet: Wallet | null = null;
   private cubeSignerClient: cs.CubeSignerClient | null = null;
   private cubeSigner: CsEthersSigner | null = null;
+  private cubeSignerInitPromise: Promise<void> | null = null;
+  private cubeSignerInitError: Error | null = null;
 
   /**
    * Constructs the SignatureImuaSrv.
@@ -23,12 +26,28 @@ export class SignatureImuaSrv {
     this.useLocalSigning = useLocalSigning;
     if (this.useLocalSigning) {
       this.initializeLocalWallet();
-    } else {
-      this.initializeCubeSigner().catch((error) => {
-        console.error("Failed to initialize CubeSigner:", error);
-        // Consider throwing or handling differently based on your application's needs.
-        throw new Error("Failed to initialize CubeSigner");
+    }
+  }
+
+  private async ensureCubeSignerInitialized(): Promise<void> {
+    if (this.useLocalSigning) return;
+    if (this.cubeSigner) return;
+    if (this.cubeSignerInitError) {
+      throw this.cubeSignerInitError;
+    }
+
+    if (!this.cubeSignerInitPromise) {
+      this.cubeSignerInitPromise = this.initializeCubeSigner().catch((error) => {
+        const err = error instanceof Error ? error : new Error(String(error));
+        const wrapped = new Error(`CubeSigner initialization failed: ${err.message}`);
+        this.cubeSignerInitError = wrapped;
+        throw wrapped;
       });
+    }
+
+    await this.cubeSignerInitPromise;
+    if (!this.cubeSigner) {
+      throw new Error("CubeSigner is not initialized");
     }
   }
 
@@ -134,11 +153,9 @@ export class SignatureImuaSrv {
    * @private
    */
   private async signCubeSignerTransaction(txObject: TransactionRequest): Promise<string> {
-    if (!this.cubeSigner) {
-      throw new Error("CubeSigner is not initialized");
-    }
+    await this.ensureCubeSignerInitialized();
     try {
-      return await this.cubeSigner.signTransaction(txObject);
+      return await this.cubeSigner!.signTransaction(txObject);
     } catch (error) {
       if (error instanceof Error) {
         throw new Error(`Error signing transaction with CubeSigner: ${error.message}`);
@@ -164,13 +181,12 @@ export class SignatureImuaSrv {
         }
         response = await this.localWallet.sendTransaction(txObject);
       } else {
-        if (!this.cubeSigner) {
-          throw new Error("CubeSigner is not initialized");
-        }
-        response = await this.cubeSigner.sendTransaction(txObject);
+        await this.ensureCubeSignerInitialized();
+        response = await this.cubeSigner!.sendTransaction(txObject);
       }
 
-      console.log(`Transaction sent: ${response.hash}`);
+      // Sensitive: transaction hashes should only go through structured logs.
+      logger.info("Transaction sent", { txHash: response.hash });
       return response;
     } catch (error) {
       const prefix = this.useLocalSigning ? "Local" : "CubeSigner";
@@ -205,9 +221,11 @@ export class SignatureImuaSrv {
     const messageHash = ethers.keccak256(encodedMessage);
     const signature = await this.localWallet.signMessage(ethers.getBytes(messageHash));
 
-    console.log(`Message Hash: ${messageHash} \nSignature: ${signature}`);
+    // Sensitive: message hash and signature should not be printed to stdout.
+    logger.debug("Message signed", { messageHash });
     const signatureBytes = this.signatureToBytes(signature);
-    console.log("Signature as bytes:", signatureBytes);
+    // Sensitive: signature bytes are redacted; log only length for traceability.
+    logger.debug("Signature bytes generated", { length: signatureBytes.length });
 
     return signature;
   }

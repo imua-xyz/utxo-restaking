@@ -1,7 +1,4 @@
 // utf8Utils.test.ts
-import { add } from "winston";
-
-jest.setTimeout(60 * 1000);
 import {
   stringToUtf8Bytes,
   utf8BytesToString,
@@ -10,10 +7,9 @@ import {
   hexToAddress,
 } from "../../utils/utf8Utils";
 
+jest.setTimeout(60 * 1000);
+
 describe("UTF-8 Utility Functions", () => {
-  afterAll(() => {
-    setTimeout(() => process.exit(1), 6000);
-  });
   test("should correctly convert between string, UTF-8 bytes, and hex", () => {
     const testStrings = [
       "102f5578c65f78cda5b1c4b35b58281b66c27a4929bb4f938fd15fa8f2d1c58b-1",
