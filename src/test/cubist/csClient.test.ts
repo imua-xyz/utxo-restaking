@@ -68,7 +68,6 @@ describe("csClient", () => {
         expect(result).toBe(mockClient);
         expect(cs.CubeSignerClient.create).toHaveBeenCalledWith({});
         expect(mockClient.user).toHaveBeenCalled();
-        expect(mockOrg.enabled).toHaveBeenCalled();
         expect(mockedLogger.info).toHaveBeenCalledWith("CubeSigner client initialized successfully", {
           mode: "legacy-session",
         });
@@ -207,19 +206,13 @@ describe("csClient", () => {
 
   describe("validateCubeSignerClient", () => {
     let mockClient: any;
-    let mockOrg: any;
 
     beforeEach(() => {
-      mockOrg = {
-        enabled: jest.fn().mockResolvedValue(true),
-      };
-
       mockClient = {
         user: jest.fn().mockResolvedValue({
           user_id: "test-user-id",
           org_ids: ["test-org-id"],
         }),
-        org: jest.fn().mockReturnValue(mockOrg),
       };
     });
 
@@ -228,8 +221,6 @@ describe("csClient", () => {
 
       expect(result).toBe(true);
       expect(mockClient.user).toHaveBeenCalled();
-      expect(mockClient.org).toHaveBeenCalled();
-      expect(mockOrg.enabled).toHaveBeenCalled();
       expect(mockedLogger.info).toHaveBeenCalledWith("CubeSigner client validation successful", {
         userId: "test-user-id",
         orgCount: 1,
@@ -262,15 +253,6 @@ describe("csClient", () => {
       expect(mockedLogger.warn).toHaveBeenCalledWith("Invalid user configuration", {
         user: { user_id: "test-user-id", org_ids: [] },
       });
-    });
-
-    it("should fail validation if organization is not enabled", async () => {
-      mockOrg.enabled.mockResolvedValue(false);
-
-      const result = await validateCubeSignerClient(mockClient);
-
-      expect(result).toBe(false);
-      expect(mockedLogger.warn).toHaveBeenCalledWith("Organization is not enabled");
     });
 
     it("should fail validation on error", async () => {

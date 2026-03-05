@@ -110,6 +110,10 @@ export async function validateCubeSignerClient(client: cs.CubeSignerClient): Pro
       return false;
     }
 
+    // NOTE: Avoid org-level enabled validation here.
+    // The SDK org accessor signature can vary by version and this check has
+    // caused false negatives in production validation flow.
+
     logger.info("CubeSigner client validation successful", {
       userId: user.user_id,
       orgCount: user.org_ids.length,

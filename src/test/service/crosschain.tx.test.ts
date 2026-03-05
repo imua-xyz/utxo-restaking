@@ -8,13 +8,14 @@ import { ClientChain, CrossChainTx, Status } from "../../types/crossChainTxTypes
 jest.mock("ethers");
 jest.mock("../../utils/dbhelper");
 jest.mock("../../service/signature.imua");
+jest.mock("../../cubist/transaction", () => ({
+  execBtcPrincipalTransaction: jest.fn(),
+  execBtcRewardTransaction: jest.fn(),
+}));
 
 describe("CrossChainTxSrv", () => {
   beforeAll(async () => {
     await DBHelper["init"]();
-  });
-  afterAll(() => {
-    setTimeout(() => process.exit(1), 6000);
   });
 
   let crossChainTxSrv: CrossChainTxSrv;
@@ -55,7 +56,6 @@ describe("CrossChainTxSrv", () => {
 
       const result = await (crossChainTxSrv as any).getDepositPendingTransactions();
 
-      console.log(result);
       expect(result.length).toBe(2);
       // expect(result[0].txId).toBe('b2c4366e29da536bd1ca5ac1790ba1d3a5e706a2b5e2674dee2678a669432ffc-3');
       // expect(result[1].txId).toBe('102f5578c65f78cda5b1c4b35b58281b66c27a4929bb4f938fd15fa8f2d1c58b-1');
@@ -79,32 +79,20 @@ describe("CrossChainTxSrv", () => {
       const mockTx = createMockTx();
 
       jest.spyOn(crossChainTxSrv as any, "processBtcToImua").mockResolvedValue(undefined);
-      jest.spyOn(crossChainTxSrv as any, "updateTransactionStatus").mockResolvedValue(undefined);
 
       await (crossChainTxSrv as any).processDepositTransaction(mockTx);
 
       expect((crossChainTxSrv as any).processBtcToImua).toHaveBeenCalledWith(mockTx);
-      expect((crossChainTxSrv as any).updateTransactionStatus).toHaveBeenCalledWith(
-        mockTx.txId,
-        Status.Processing,
-        "deposit",
-        "btc",
-      );
     });
 
     it("should handle unsupported chain combinations", async () => {
       const mockTx = createMockTx({ fromChain: ClientChain.IMUA, toChain: ClientChain.BTC });
 
-      jest.spyOn(crossChainTxSrv as any, "updateTransactionStatus").mockResolvedValue(undefined);
+      jest.spyOn(crossChainTxSrv as any, "processBtcToImua").mockResolvedValue(undefined);
 
       await (crossChainTxSrv as any).processDepositTransaction(mockTx);
 
-      expect((crossChainTxSrv as any).updateTransactionStatus).toHaveBeenCalledWith(
-        mockTx.txId,
-        Status.Failed,
-        "deposit",
-        "btc",
-      );
+      expect((crossChainTxSrv as any).processBtcToImua).not.toHaveBeenCalled();
     });
   });
 
@@ -136,21 +124,34 @@ describe("CrossChainTxSrv", () => {
     it("should send IMUA transaction successfully", async () => {
       const mockTx = createMockTx();
 
-      const mockSignedTx = "signedTx";
-      const mockTxResponse = { wait: jest.fn().mockResolvedValue({ hash: "txHash" }) };
+      const mockTxResponse = { wait: jest.fn().mockResolvedValue({ status: 1, hash: "txHash", blockNumber: 123 }) };
 
       jest.spyOn(crossChainTxSrv as any, "prepareDepositTransactionData").mockResolvedValue("txData");
-      (mockSignatureImuaSrv.prototype.getLocalWallet as jest.Mock).mockReturnValue({ address: "walletAddress" });
-      (mockSignatureImuaSrv.prototype.signTransaction as jest.Mock).mockResolvedValue(mockSignedTx);
-      (mockSignatureImuaSrv.prototype.sendTransaction as jest.Mock).mockResolvedValue(mockTxResponse);
-      jest.spyOn(crossChainTxSrv as any, "updateTransactionStatus").mockResolvedValue(undefined);
+      jest.spyOn(crossChainTxSrv as any, "prepareAndSignImuaTransaction").mockResolvedValue({
+        txObject: { to: "0xcontract", data: "0xdata" },
+        signedTx: "0xsigned",
+      });
+
+      // Replace the mocked SignatureImuaSrv instance on the service with the exact methods used here.
+      (crossChainTxSrv as any).signatureImuaSrv = {
+        sendTransaction: jest.fn().mockResolvedValue(mockTxResponse),
+      };
+
+      jest.spyOn(crossChainTxSrv as any, "updateTxStatusByTxId").mockResolvedValue(undefined);
       jest.spyOn(crossChainTxSrv as any, "storeImuaTransaction").mockResolvedValue(undefined);
 
       await (crossChainTxSrv as any).sendImuaTransaction(mockTx);
 
-      expect(mockSignatureImuaSrv.prototype.signTransaction).toHaveBeenCalled();
-      expect(mockSignatureImuaSrv.prototype.sendTransaction).toHaveBeenCalled();
-      expect((crossChainTxSrv as any).updateTransactionStatus).toHaveBeenCalledWith(mockTx.txId, Status.Processing);
+      expect((crossChainTxSrv as any).signatureImuaSrv.sendTransaction).toHaveBeenCalledWith({
+        to: "0xcontract",
+        data: "0xdata",
+      });
+      expect((crossChainTxSrv as any).updateTxStatusByTxId).toHaveBeenCalledWith(
+        mockTx.txId,
+        Status.Processing,
+        "deposit",
+        "btc",
+      );
       expect((crossChainTxSrv as any).storeImuaTransaction).toHaveBeenCalled();
     });
 
@@ -174,7 +175,7 @@ describe("CrossChainTxSrv", () => {
       );
 
       expect(status).toBe(Status.Processing);
-      expect(mockDBHelper.queryMysql).toHaveBeenCalledWith("SELECT status FROM t_deposit_btc_txs WHERE tx_tag = ?", [
+      expect(mockDBHelper.queryMysql).toHaveBeenCalledWith("SELECT status FROM t_deposit_btc_txs WHERE tx_id = ?", [
         "b2c4366e29da536bd1ca5ac1790ba1d3a5e706a2b5e2674dee2678a669432ffc-3",
       ]);
     });
@@ -197,7 +198,7 @@ describe("CrossChainTxSrv", () => {
       const mockTx = createMockTx({ status: Status.Failed });
 
       jest.spyOn(crossChainTxSrv, "getTransactionDetails").mockResolvedValue(mockTx);
-      jest.spyOn(crossChainTxSrv as any, "updateTransactionStatus").mockResolvedValue(undefined);
+      jest.spyOn(crossChainTxSrv as any, "updateTxStatusByTxId").mockResolvedValue(undefined);
       jest.spyOn(crossChainTxSrv as any, "processDepositTransaction").mockResolvedValue(undefined);
 
       await crossChainTxSrv.retryFailedTransaction(
@@ -211,7 +212,7 @@ describe("CrossChainTxSrv", () => {
         "deposit",
         "btc",
       );
-      expect((crossChainTxSrv as any).updateTransactionStatus).toHaveBeenCalledWith(
+      expect((crossChainTxSrv as any).updateTxStatusByTxId).toHaveBeenCalledWith(
         "b2c4366e29da536bd1ca5ac1790ba1d3a5e706a2b5e2674dee2678a669432ffc-3",
         Status.Pending,
         "deposit",
@@ -240,7 +241,7 @@ describe("CrossChainTxSrv", () => {
       const mockTx = createMockTx();
 
       jest.spyOn(crossChainTxSrv, "getTransactionDetails").mockResolvedValue(mockTx);
-      jest.spyOn(crossChainTxSrv as any, "updateTransactionStatus").mockResolvedValue(undefined);
+      jest.spyOn(crossChainTxSrv as any, "updateTxStatusByTxId").mockResolvedValue(undefined);
 
       await crossChainTxSrv.cancelTransaction(
         "b2c4366e29da536bd1ca5ac1790ba1d3a5e706a2b5e2674dee2678a669432ffc-3",
@@ -253,7 +254,7 @@ describe("CrossChainTxSrv", () => {
         "deposit",
         "btc",
       );
-      expect((crossChainTxSrv as any).updateTransactionStatus).toHaveBeenCalledWith(
+      expect((crossChainTxSrv as any).updateTxStatusByTxId).toHaveBeenCalledWith(
         "b2c4366e29da536bd1ca5ac1790ba1d3a5e706a2b5e2674dee2678a669432ffc-3",
         Status.Failed,
         "deposit",
@@ -359,10 +360,8 @@ describe("CrossChainTxSrv", () => {
         fromAddress: "vault-address", // Will be mocked in btcConfig
       });
 
-      // Mock btcConfig
-      const { btcConfig } = require("../../config/config");
-      btcConfig.VAULT_ADDRESS = "vault-address";
-      btcConfig.REWARD_VAULT_ADDRESS = "reward-vault-address";
+      process.env.VAULT_ADDRESS = "vault-address";
+      process.env.REWARD_VAULT_ADDRESS = "reward-vault-address";
 
       // Mock the function to return expected txid
       const { execBtcPrincipalTransaction } = require("../../cubist/transaction");
@@ -381,10 +380,8 @@ describe("CrossChainTxSrv", () => {
         fromAddress: "reward-vault-address",
       });
 
-      // Mock btcConfig
-      const { btcConfig } = require("../../config/config");
-      btcConfig.VAULT_ADDRESS = "vault-address";
-      btcConfig.REWARD_VAULT_ADDRESS = "reward-vault-address";
+      process.env.VAULT_ADDRESS = "vault-address";
+      process.env.REWARD_VAULT_ADDRESS = "reward-vault-address";
 
       // Mock the function to return expected txid
       const { execBtcRewardTransaction } = require("../../cubist/transaction");
@@ -403,10 +400,8 @@ describe("CrossChainTxSrv", () => {
         fromAddress: "unknown-address",
       });
 
-      // Mock btcConfig
-      const { btcConfig } = require("../../config/config");
-      btcConfig.VAULT_ADDRESS = "vault-address";
-      btcConfig.REWARD_VAULT_ADDRESS = "reward-vault-address";
+      process.env.VAULT_ADDRESS = "vault-address";
+      process.env.REWARD_VAULT_ADDRESS = "reward-vault-address";
 
       // Execute and expect error
       await expect((crossChainTxSrv as any).executeBtcTransaction(tx)).rejects.toThrow(

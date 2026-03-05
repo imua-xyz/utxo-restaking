@@ -21,7 +21,7 @@ interface OpReturnData {
  * This class handles the monitoring of incoming Bitcoin transactions for a specific address,
  * processes them, and stores relevant cross-chain transaction information.
  */
-class MonitorBtcSrv {
+export class MonitorBtcSrv {
   private timer: NodeJS.Timeout | null = null;
   private isMonitoringActive = true;
   private processedTxs: Set<string> = new Set<string>();
@@ -219,13 +219,29 @@ class MonitorBtcSrv {
       clearTimeout(this.timer);
       this.timer = null;
     }
-    // Disconnect client if connected
-    const disconnectPromise = Promise.resolve();
 
-    disconnectPromise.then(() => {
-      this.logger.info("BTC Monitor stopped");
-      setTimeout(() => process.exit(0), 1000);
-    });
+    // Close database connection pool gracefully
+    const closeDatabasePool = async () => {
+      try {
+        await DBHelper.close();
+      } catch (error) {
+        this.logger.error("Error closing database pool:", error);
+      }
+    };
+
+    // Execute cleanup tasks in sequence
+    Promise.resolve()
+      .then(closeDatabasePool)
+      .then(() => {
+        this.logger.info("BTC Monitor stopped successfully");
+      })
+      .catch((error) => {
+        this.logger.error("Error during shutdown:", error);
+      })
+      .finally(() => {
+        // Wait for logs flush before exit
+        setTimeout(() => process.exit(0), 6000);
+      });
   }
 
   /**
@@ -933,5 +949,9 @@ class MonitorBtcSrv {
   }
 }
 
-const monitor = new MonitorBtcSrv(180, 15000, 10000);
-monitor.start();
+// Only start the service when this file is executed directly (e.g. via ts-node),
+// so importing the module in tests does not spawn background loops/timers.
+if (require.main === module) {
+  const monitor = new MonitorBtcSrv(180, 15000, 10000);
+  monitor.start();
+}
