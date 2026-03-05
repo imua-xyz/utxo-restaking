@@ -118,6 +118,7 @@ class UtxoManager {
     const timeout = setTimeout(() => {
       this.unlockUtxo(txid, vout);
     }, this.LOCK_TIMEOUT);
+    timeout.unref();
     this.lockTimeouts.set(key, timeout);
     return true;
   }
@@ -196,6 +197,7 @@ class UtxoManager {
       const timeout = setTimeout(() => {
         this.unlockUtxo(utxo.txid, utxo.vout);
       }, this.LOCK_TIMEOUT);
+      timeout.unref();
       this.lockTimeouts.set(key, timeout);
     }
     return true;

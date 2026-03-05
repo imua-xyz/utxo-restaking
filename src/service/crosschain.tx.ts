@@ -49,13 +49,14 @@ export class CrossChainTxSrv {
     this.utxoContract = new ethers.Contract(imuaChainConfig.CONTRACT_ADDRESS, utxoGatewayABI, this.imuaProvider);
     this.signatureImuaSrv = new SignatureImuaSrv(true);
 
-    // Check witness authorization
-    this.checkWitnessAuthorization().catch((error) => {
-      this.logger.error("Witness authorization check failed:", { error });
-      process.exit(1);
-    });
-
-    this.setupSignalHandlers();
+    if (process.env.NODE_ENV !== "test") {
+      // Check witness authorization
+      this.checkWitnessAuthorization().catch((error) => {
+        this.logger.error("Witness authorization check failed:", { error });
+        process.exit(1);
+      });
+      this.setupSignalHandlers();
+    }
     this.init();
   }
 
@@ -754,7 +755,7 @@ export class CrossChainTxSrv {
   private async processBtcToImua(tx: CrossChainTx): Promise<void> {
     const btcTxVerified = await this.verifyBtcTransaction(tx);
     if (!btcTxVerified) {
-      throw new Error("Error in verifyBtcTransaction");
+      throw new Error("BTC transaction verification failed");
     }
 
     // prepare transaction data and send to imua.
@@ -1808,10 +1809,20 @@ export class CrossChainTxSrv {
         }
       };
 
+      // Close database connection pool gracefully
+      const closeDatabasePool = async () => {
+        try {
+          await DBHelper.close();
+        } catch (error) {
+          this.logger.error("Error closing database pool:", error);
+        }
+      };
+
       // Execute all cleanup tasks in sequence
       Promise.resolve()
         .then(closeImuaProvider)
         .then(removeContractListeners)
+        .then(closeDatabasePool) // Added: graceful database shutdown
         .then(() => {
           this.logger.info("CrossChainTxSrv stopped successfully");
         })
@@ -1820,10 +1831,10 @@ export class CrossChainTxSrv {
           throw error; // Re-throw to ensure process exits with error code
         })
         .finally(() => {
-          // Add a small delay to ensure logs are written, and connections are closed
+          // Wait for logs flush before exit
           setTimeout(() => {
             process.exit(0);
-          }, 1000);
+          }, 6000);
         });
     } catch (error) {
       this.logger.error("Critical error during shutdown:", error);
@@ -1848,5 +1859,9 @@ export class CrossChainTxSrv {
   }
 }
 
-const crossChainTxSrv = new CrossChainTxSrv(600, 30000, 30000);
-crossChainTxSrv.start();
+// Only start the service when this file is executed directly (e.g. via ts-node),
+// so importing the module in tests does not spawn background loops/timers.
+if (require.main === module) {
+  const crossChainTxSrv = new CrossChainTxSrv(600, 30000, 30000);
+  crossChainTxSrv.start();
+}

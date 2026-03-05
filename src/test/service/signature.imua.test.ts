@@ -1,17 +1,15 @@
-import { hashMessage } from "ethers/src.ts/hash/message";
-
 jest.setTimeout(60 * 1000);
 import { SignatureImuaSrv } from "../../service/signature.imua";
 import { TransactionRequest, ethers } from "ethers";
 import { imuaChainConfig } from "../../config/config";
 import { StakeMsg, StakeMsgSchema, ClientChain, ClientChainId } from "../../types/crossChainTxTypes";
 
+jest.mock("../../cubist/csClient", () => ({
+  createCubeSignerClientWithDefault: jest.fn(),
+}));
+
 describe("SignatureImuaSrv", () => {
   let signatureImuaSrv: SignatureImuaSrv;
-
-  afterAll(() => {
-    setTimeout(() => process.exit(1), 6000);
-  });
 
   describe("Local signing", () => {
     beforeEach(() => {
@@ -110,6 +108,9 @@ describe("SignatureImuaSrv", () => {
     });
 
     it("should attempt to sign transaction remotely", async () => {
+      const csClientModule = require("../../cubist/csClient");
+      csClientModule.createCubeSignerClientWithDefault.mockResolvedValue(null);
+
       const txObject: TransactionRequest = {
         to: "0x1234567890123456789012345678901234567890",
         value: ethers.parseEther("0.1"),
@@ -118,9 +119,7 @@ describe("SignatureImuaSrv", () => {
         maxPriorityFeePerGas: ethers.parseUnits("1", "gwei"),
       };
 
-      await expect(signatureImuaSrv.signTransaction(txObject)).rejects.toThrow(
-        "Unknown error occurred during CubeSigner signing",
-      );
+      await expect(signatureImuaSrv.signTransaction(txObject)).rejects.toThrow("CubeSigner initialization failed");
     });
   });
 });

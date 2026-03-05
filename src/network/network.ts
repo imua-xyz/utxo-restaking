@@ -1,5 +1,6 @@
 import superagent from "superagent";
 import type { MempoolTx, Utxo } from "../utils/sigutil";
+import logger from "../utils/proxyLogger";
 
 interface ErrorResponse {
   status: number;
@@ -38,14 +39,23 @@ interface ConfirmedBTCTransaction extends BTCTransaction {
 
 const MAX_RETRIES = 3;
 const RETRY_DELAY = 1000; // 1 second
+// Sensitive: avoid logging raw tx/proof payloads; prefer identifiers and error summaries.
 
-// Global superagent configuration
-const apiAgent = superagent
-  .agent()
-  .set("Accept", "application/json")
-  .set("Accept-Encoding", "gzip, deflate")
-  .set("User-Agent", "Mozilla/5.0 (compatible; Bitcoin-Fee-Client/1.0)")
-  .set("Connection", "close");
+function withDefaultHeaders<T extends superagent.SuperAgentRequest>(req: T): T {
+  return req
+    .set("Accept", "application/json")
+    .set("Accept-Encoding", "gzip, deflate")
+    .set("User-Agent", "Mozilla/5.0 (compatible; Bitcoin-Fee-Client/1.0)")
+    .set("Connection", "close");
+}
+
+function apiGet(url: string): superagent.SuperAgentRequest {
+  return withDefaultHeaders(superagent.get(url));
+}
+
+function apiPost(url: string): superagent.SuperAgentRequest {
+  return withDefaultHeaders(superagent.post(url));
+}
 
 /**
  * Posts a transaction to the specified base URL.
@@ -58,43 +68,45 @@ const apiAgent = superagent
  * @example
  * try {
  *   const result = await postTransaction('https://api.example.com', '0200000000...');
- *   console.log('Transaction posted successfully:', result);
+ *   logger.info("Transaction posted successfully", { result });
  * } catch (error) {
- *   console.error('Failed to post transaction:', error.message);
+ *   logger.error("Failed to post transaction", { error: error.message });
  * }
  */
 export async function postTransaction(baseUrl: string, tx: string): Promise<string> {
   try {
-    const resp = await apiAgent.post(`${baseUrl}/tx`).send(tx);
+    const resp = await apiPost(`${baseUrl}/tx`).send(tx);
     return resp.text.toString();
   } catch (error) {
     let errorMessage: string;
     if (error instanceof Error) {
       const errorResponse = error as unknown as ErrorResponse;
       errorMessage = error.message;
-      console.error("Transaction Posting Error:");
-      console.error(`Status: ${errorResponse.status || "Unknown"}`);
-      console.error(`Message: ${errorMessage}`);
-
-      if (error.stack) {
-        console.error("Stack:", error.stack);
-      }
+      // Sensitive: error details may include endpoint metadata.
+      logger.error("Transaction posting error", {
+        status: errorResponse.status || "Unknown",
+        message: errorMessage,
+        stack: error.stack,
+      });
 
       if (errorResponse.response && errorResponse.response.error) {
         const { status, text, method, path } = errorResponse.response.error;
         errorMessage = errorMessage + " " + text;
-        console.error("Response Error:");
-        console.error(`  Status: ${status}`);
-        console.error(`  Text: ${errorMessage}`);
-        console.error(`  Method: ${method}`); // "POST"
-        console.error(`  Path: ${path}`); //"/testnet/api/tx"
+        // Sensitive: request path/method can reveal environment details.
+        logger.error("Transaction posting response error", {
+          status,
+          text: errorMessage,
+          method,
+          path,
+        });
 
         // Parse RPC error if present
         try {
           const rpcError = JSON.parse(text.split("sendrawtransaction RPC error: ")[1]);
-          console.error("RPC Error:");
-          console.error(`  Code: ${rpcError.code}`);
-          console.error(`  Message: ${rpcError.message}`);
+          logger.error("Transaction posting RPC error", {
+            code: rpcError.code,
+            message: rpcError.message,
+          });
         } catch (parseError) {
           // RPC error parsing failed, no additional handling
         }
@@ -117,10 +129,14 @@ export async function postTransaction(baseUrl: string, tx: string): Promise<stri
  */
 export async function getAddressInfo(address: string, baseUrl: string): Promise<any> {
   try {
-    const resp = await apiAgent.get(`${baseUrl}/address/${address}`);
+    const resp = await apiGet(`${baseUrl}/address/${address}`);
     return resp.body;
   } catch (error) {
-    console.error(`Error fetching address info for ${address}:`, error);
+    // Sensitive: address data should only go through structured logs.
+    logger.error("Error fetching address info", {
+      address,
+      error: error instanceof Error ? { message: error.message, stack: error.stack } : String(error),
+    });
     throw new Error("Failed to fetch address info");
   }
 }
@@ -134,10 +150,14 @@ export async function getAddressInfo(address: string, baseUrl: string): Promise<
  */
 export async function getScripthashInfo(scripthash: string, baseUrl: string): Promise<any> {
   try {
-    const resp = await apiAgent.get(`${baseUrl}/scripthash/${scripthash}`);
+    const resp = await apiGet(`${baseUrl}/scripthash/${scripthash}`);
     return resp.body;
   } catch (error) {
-    console.error(`Error fetching scripthash info for ${scripthash}:`, error);
+    // Sensitive: scripthash should only go through structured logs.
+    logger.error("Error fetching scripthash info", {
+      scripthash,
+      error: error instanceof Error ? { message: error.message, stack: error.stack } : String(error),
+    });
     throw new Error("Failed to fetch scripthash info");
   }
 }
@@ -151,7 +171,7 @@ export async function getScripthashInfo(scripthash: string, baseUrl: string): Pr
  */
 export async function getAddressTxs(address: string, baseUrl: string): Promise<any[]> {
   return retryOperation(async () => {
-    const resp = await apiAgent.get(`${baseUrl}/address/${address}/txs`).timeout({
+    const resp = await apiGet(`${baseUrl}/address/${address}/txs`).timeout({
       response: 5000, // Wait 5 seconds for the server to start sending
       deadline: 60000, // Allow 1 minute for the file to finish loading
     });
@@ -169,10 +189,14 @@ export async function getAddressTxs(address: string, baseUrl: string): Promise<a
  */
 export async function getScripthashTxs(scripthash: string, baseUrl: string): Promise<any[]> {
   try {
-    const resp = await apiAgent.get(`${baseUrl}/scripthash/${scripthash}/txs`);
+    const resp = await apiGet(`${baseUrl}/scripthash/${scripthash}/txs`);
     return resp.body;
   } catch (error) {
-    console.error(`Error fetching transactions for scripthash ${scripthash}:`, error);
+    // Sensitive: scripthash should only go through structured logs.
+    logger.error("Error fetching scripthash transactions", {
+      scripthash,
+      error: error instanceof Error ? { message: error.message, stack: error.stack } : String(error),
+    });
     throw new Error("Failed to fetch transactions");
   }
 }
@@ -192,10 +216,14 @@ export async function getAddressTxHistory(address: string, baseUrl: string, last
     : `${baseUrl}/address/${address}/txs/chain`;
 
   try {
-    const response = await apiAgent.get(endpoint);
+    const response = await apiGet(endpoint);
     return response.body;
   } catch (error) {
-    console.error(`Error fetching transaction history for address ${address}:`, error);
+    // Sensitive: address data should only go through structured logs.
+    logger.error("Error fetching transaction history", {
+      address,
+      error: error instanceof Error ? { message: error.message, stack: error.stack } : String(error),
+    });
     throw new Error("Failed to fetch transaction history");
   }
 }
@@ -209,10 +237,12 @@ export async function getAddressTxHistory(address: string, baseUrl: string, last
  */
 export async function getBlockHeight(baseUrl: string): Promise<number> {
   try {
-    const response = await apiAgent.get(`${baseUrl}/blocks/tip/height`);
+    const response = await apiGet(`${baseUrl}/blocks/tip/height`);
     return parseInt(response.text);
   } catch (error) {
-    console.error("Error fetching block height:", error);
+    logger.error("Error fetching block height", {
+      error: error instanceof Error ? { message: error.message, stack: error.stack } : String(error),
+    });
     throw new Error("Failed to fetch block height");
   }
 }
@@ -227,10 +257,14 @@ export async function getBlockHeight(baseUrl: string): Promise<number> {
  */
 export async function getAddressMempoolTxs(address: string, baseUrl: string): Promise<MempoolTx[]> {
   try {
-    const resp = await apiAgent.get(`${baseUrl}/address/${address}/txs/mempool`);
+    const resp = await apiGet(`${baseUrl}/address/${address}/txs/mempool`);
     return resp.body;
   } catch (error) {
-    console.error(`Error fetching mempool transactions for address ${address}:`, error);
+    // Sensitive: address data should only go through structured logs.
+    logger.error("Error fetching mempool transactions for address", {
+      address,
+      error: error instanceof Error ? { message: error.message, stack: error.stack } : String(error),
+    });
     throw new Error("Failed to fetch mempool transactions");
   }
 }
@@ -245,10 +279,14 @@ export async function getAddressMempoolTxs(address: string, baseUrl: string): Pr
  */
 export async function getScripthashMempoolTxs(scripthash: string, baseUrl: string): Promise<MempoolTx[]> {
   try {
-    const resp = await apiAgent.get(`${baseUrl}/scripthash/${scripthash}/txs/mempool`);
+    const resp = await apiGet(`${baseUrl}/scripthash/${scripthash}/txs/mempool`);
     return resp.body;
   } catch (error) {
-    console.error(`Error fetching mempool transactions for scripthash ${scripthash}:`, error);
+    // Sensitive: scripthash should only go through structured logs.
+    logger.error("Error fetching mempool transactions for scripthash", {
+      scripthash,
+      error: error instanceof Error ? { message: error.message, stack: error.stack } : String(error),
+    });
     throw new Error("Failed to fetch mempool transactions");
   }
 }
@@ -263,10 +301,12 @@ export async function getScripthashMempoolTxs(scripthash: string, baseUrl: strin
  */
 export async function getFeeRate(baseUrl: string, confirmationBlock: string = "6"): Promise<number> {
   try {
-    const resp = await apiAgent.get(`${baseUrl}/fee-estimates`);
+    const resp = await apiGet(`${baseUrl}/fee-estimates`);
     return parseFloat(resp.body[confirmationBlock] ?? "1");
   } catch (error) {
-    console.error("Error fetching fee rate:", error);
+    logger.error("Error fetching fee rate", {
+      error: error instanceof Error ? { message: error.message, stack: error.stack } : String(error),
+    });
     throw new Error("Failed to fetch fee rate");
   }
 }
@@ -282,9 +322,8 @@ export async function getFeeRate(baseUrl: string, confirmationBlock: string = "6
 export async function getUtxos(addr: string, baseUrl: string): Promise<Utxo[]> {
   const result: Utxo[] = [];
   try {
-    const resp = await apiAgent.get(`${baseUrl}/address/${addr}/utxo`);
+    const resp = await apiGet(`${baseUrl}/address/${addr}/utxo`);
     for (const utxo of resp.body) {
-      console.log("utxo", utxo);
       if (utxo.status?.confirmed) {
         result.push({
           txid: utxo.txid,
@@ -295,7 +334,11 @@ export async function getUtxos(addr: string, baseUrl: string): Promise<Utxo[]> {
       }
     }
   } catch (error) {
-    console.error(`Error fetching UTXOs for address ${addr}:`, error);
+    // Sensitive: address data should only go through structured logs.
+    logger.error("Error fetching UTXOs for address", {
+      address: addr,
+      error: error instanceof Error ? { message: error.message, stack: error.stack } : String(error),
+    });
     throw new Error("Failed to fetch UTXOs");
   }
 
@@ -313,9 +356,8 @@ export async function getUtxos(addr: string, baseUrl: string): Promise<Utxo[]> {
 export async function getScripthashUtxos(scripthash: string, baseUrl: string): Promise<Utxo[]> {
   const result: Utxo[] = [];
   try {
-    const resp = await apiAgent.get(`${baseUrl}/scripthash/${scripthash}/utxo`);
+    const resp = await apiGet(`${baseUrl}/scripthash/${scripthash}/utxo`);
     for (const utxo of resp.body) {
-      console.log("utxo", utxo);
       if (utxo.status?.confirmed) {
         result.push({
           txid: utxo.txid,
@@ -326,7 +368,11 @@ export async function getScripthashUtxos(scripthash: string, baseUrl: string): P
       }
     }
   } catch (error) {
-    console.error(`Error fetching UTXOs for scripthash ${scripthash}:`, error);
+    // Sensitive: scripthash should only go through structured logs.
+    logger.error("Error fetching UTXOs for scripthash", {
+      scripthash,
+      error: error instanceof Error ? { message: error.message, stack: error.stack } : String(error),
+    });
     throw new Error("Failed to fetch UTXOs");
   }
 
@@ -346,17 +392,25 @@ export async function getTransactionDetails(txid: string, baseUrl: string): Prom
 
   while (retries < MAX_RETRIES) {
     try {
-      const resp = await apiAgent.get(`${baseUrl}/tx/${txid}`).timeout({
+      const resp = await apiGet(`${baseUrl}/tx/${txid}`).timeout({
         response: 5000, // Wait 5 seconds for the server to start sending
         deadline: 60000, // Allow 1 minute for the file to finish loading
       });
       return resp.body;
     } catch (error: any) {
       retries++;
-      console.warn(`Attempt ${retries} failed for txid ${txid}:`, error.message);
+      // Sensitive: txid should only go through structured logs.
+      logger.warn("Attempt failed for txid", {
+        attempt: retries,
+        txid,
+        error: error instanceof Error ? error.message : String(error),
+      });
 
       if (retries >= MAX_RETRIES) {
-        console.error(`All attempts failed for txid ${txid}:`, error);
+        logger.error("All attempts failed for txid", {
+          txid,
+          error: error instanceof Error ? { message: error.message, stack: error.stack } : String(error),
+        });
       }
 
       // Wait before retrying
@@ -375,10 +429,14 @@ export async function getTransactionDetails(txid: string, baseUrl: string): Prom
  */
 export async function getTxIndexInBlock(txid: string, baseUrl: string): Promise<number> {
   try {
-    const resp = await apiAgent.get(`${baseUrl}/tx/${txid}/merkle-proof`);
+    const resp = await apiGet(`${baseUrl}/tx/${txid}/merkle-proof`);
     return resp.body.pos;
   } catch (error) {
-    console.error(`Error getting tx index for ${txid}:`, error);
+    // Sensitive: txid should only go through structured logs.
+    logger.error("Error getting tx index", {
+      txid,
+      error: error instanceof Error ? { message: error.message, stack: error.stack } : String(error),
+    });
     return -1;
   }
 }
@@ -413,10 +471,16 @@ async function retryOperation<T>(
       return await operation();
     } catch (error: any) {
       retries++;
-      console.warn(`Attempt ${retries} failed:`, error.message);
+      logger.warn("Attempt failed", {
+        attempt: retries,
+        error: error instanceof Error ? error.message : String(error),
+      });
 
       if (retries >= maxRetries) {
-        console.error(`All ${maxRetries} attempts failed:`, error);
+        logger.error("All attempts failed", {
+          attempts: maxRetries,
+          error: error instanceof Error ? { message: error.message, stack: error.stack } : String(error),
+        });
         throw error;
       }
 
@@ -438,17 +502,25 @@ export async function getTransactionStatus(txid: string, baseUrl: string): Promi
 
   while (retries < MAX_RETRIES) {
     try {
-      const resp = await apiAgent.get(`${baseUrl}/tx/${txid}/status`).timeout({
+      const resp = await apiGet(`${baseUrl}/tx/${txid}/status`).timeout({
         response: 5000, // Wait 5 seconds for the server to start sending
         deadline: 60000, // Allow 1 minute for the file to finish loading
       });
       return resp.body;
     } catch (error: any) {
       retries++;
-      console.warn(`Attempt ${retries} failed for txid ${txid} status:`, error.message);
+      // Sensitive: txid should only go through structured logs.
+      logger.warn("Attempt failed for txid status", {
+        attempt: retries,
+        txid,
+        error: error instanceof Error ? error.message : String(error),
+      });
 
       if (retries >= MAX_RETRIES) {
-        console.error(`All attempts failed for txid ${txid} status:`, error);
+        logger.error("All attempts failed for txid status", {
+          txid,
+          error: error instanceof Error ? { message: error.message, stack: error.stack } : String(error),
+        });
         throw error; // Throw the error after all retries have failed
       }
 
@@ -468,10 +540,14 @@ export async function getTransactionStatus(txid: string, baseUrl: string): Promi
  */
 export async function getTxProof(txid: string, baseUrl: string): Promise<any> {
   try {
-    const resp = await apiAgent.get(`${baseUrl}/tx/${txid}/proof`);
+    const resp = await apiGet(`${baseUrl}/tx/${txid}/proof`);
     return resp.body;
   } catch (error) {
-    console.error(`Error fetching proof for transaction ${txid}:`, error);
+    // Sensitive: txid should only go through structured logs.
+    logger.error("Error fetching transaction proof", {
+      txid,
+      error: error instanceof Error ? { message: error.message, stack: error.stack } : String(error),
+    });
     throw new Error("Failed to fetch transaction proof");
   }
 }
@@ -486,10 +562,14 @@ export async function getTxProof(txid: string, baseUrl: string): Promise<any> {
  */
 export async function getBlockHeader(blockHash: string, baseUrl: string): Promise<any> {
   try {
-    const resp = await apiAgent.get(`${baseUrl}/block/${blockHash}/header`);
+    const resp = await apiGet(`${baseUrl}/block/${blockHash}/header`);
     return resp.body;
   } catch (error) {
-    console.error(`Error fetching block header for block ${blockHash}:`, error);
+    // Sensitive: block hash should only go through structured logs.
+    logger.error("Error fetching block header", {
+      blockHash,
+      error: error instanceof Error ? { message: error.message, stack: error.stack } : String(error),
+    });
     throw new Error("Failed to fetch block header");
   }
 }
@@ -511,12 +591,18 @@ export async function submitToCrossChainBridge(
   imuaAddress: string,
 ): Promise<void> {
   try {
-    const resp = await apiAgent
-      .post("https://crosschainbridge.example.com/submit")
-      .send({ tx, proof, opReturn, imuaAddress });
-    console.log("Submitted to cross-chain bridge:", resp.body);
+    const resp = await apiPost("https://crosschainbridge.example.com/submit").send({
+      tx,
+      proof,
+      opReturn,
+      imuaAddress,
+    });
+    // Sensitive: response payload may contain transaction details.
+    logger.info("Submitted to cross-chain bridge", { status: resp.status });
   } catch (error) {
-    console.error("Error submitting to cross-chain bridge:", error);
+    logger.error("Error submitting to cross-chain bridge", {
+      error: error instanceof Error ? { message: error.message, stack: error.stack } : String(error),
+    });
     throw new Error("Failed to submit to cross-chain bridge");
   }
 }
@@ -545,7 +631,7 @@ export async function getNewerConfirmedTxs(
         : `${baseUrl}/address/${address}/txs`;
 
       const txs = await retryOperation(async () => {
-        const resp = await apiAgent.get(url).timeout({ response: 5000, deadline: 60000 });
+        const resp = await apiGet(url).timeout({ response: 5000, deadline: 60000 });
         return resp.body as BTCTransaction[];
       });
 
@@ -565,7 +651,7 @@ export async function getNewerConfirmedTxs(
 
   // First get target tx's block height and index
   const targetTx = await retryOperation(async () => {
-    const resp = await apiAgent.get(`${baseUrl}/tx/${targetTxId}`).timeout({ response: 5000, deadline: 60000 });
+    const resp = await apiGet(`${baseUrl}/tx/${targetTxId}`).timeout({ response: 5000, deadline: 60000 });
     return resp.body;
   });
   const targetBlockHeight = targetTx.status.block_height;
@@ -578,7 +664,7 @@ export async function getNewerConfirmedTxs(
       : `${baseUrl}/address/${address}/txs`;
 
     const txs = await retryOperation(async () => {
-      const resp = await apiAgent.get(url).timeout({ response: 5000, deadline: 60000 });
+      const resp = await apiGet(url).timeout({ response: 5000, deadline: 60000 });
       return resp.body as BTCTransaction[];
     });
 

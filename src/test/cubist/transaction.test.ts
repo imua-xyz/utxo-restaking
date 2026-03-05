@@ -4,14 +4,13 @@ import * as bc from "bitcoinjs-lib";
 import * as cs from "@cubist-labs/cubesigner-sdk";
 
 // Mock external dependencies
-jest.mock("../../cubist/mfaManager", () => ({
-  MfaManager: jest.fn().mockImplementation(() => ({
-    findActiveMfaAttempt: jest.fn(),
-    updateMfaStatus: jest.fn(),
-    waitForMfaApproval: jest.fn(),
-    completeSignatureWithReceipt: jest.fn(),
-  })),
-}));
+jest.mock("../../cubist/mfaManager", () => {
+  const actual = jest.requireActual("../../cubist/mfaManager");
+  return {
+    ...actual,
+    MfaManager: jest.fn(),
+  };
+});
 jest.mock("../../cubist/csClient");
 jest.mock("../../utils/sigutil");
 jest.mock("../../network/network");
@@ -56,6 +55,8 @@ describe("BitcoinTransactionBuilder", () => {
       completeSignatureWithReceipt: jest.fn(),
       signPsbtWithMfa: jest.fn(),
     };
+
+    (MfaManager as unknown as jest.Mock).mockImplementation(() => mockMfaManagerInstance);
 
     // Mock csClient.createCubeSignerClient
     const csClientModule = require("../../cubist/csClient");
@@ -120,14 +121,6 @@ describe("BitcoinTransactionBuilder", () => {
     const sigutilModule = require("../../utils/sigutil");
     sigutilModule.estimateFee = jest.fn().mockResolvedValue(1000);
     sigutilModule.addInputBasedOnAddressType = jest.fn().mockResolvedValue(undefined);
-
-    // Mock initializeCubeSignerWithMfa function
-    const transactionModule = require("../../cubist/transaction");
-    transactionModule.initializeCubeSignerWithMfa = jest.fn().mockResolvedValue({
-      signingKey: mockSigningKey,
-      mfaManager: mockMfaManagerInstance,
-      client: {},
-    });
 
     // Create builder instance
     builder = new BitcoinTransactionBuilder(bc.networks.bitcoin, "http://localhost:8332");
@@ -332,22 +325,7 @@ describe("BitcoinTransactionBuilder", () => {
         nonce: 123n,
       };
 
-      // Create a specific mock MFA manager for this test
-      const testMfaManager = {
-        findActiveMfaAttempt: jest.fn().mockResolvedValue(null),
-        updateMfaStatus: jest.fn(),
-        waitForMfaApproval: jest.fn(),
-        completeSignatureWithReceipt: jest.fn(),
-        signPsbtWithMfa: jest.fn().mockResolvedValue("signed-tx-hex"),
-      };
-
-      // Override the mock for this test
-      const transactionModule = require("../../cubist/transaction");
-      transactionModule.initializeCubeSignerWithMfa.mockResolvedValueOnce({
-        signingKey: mockSigningKey,
-        mfaManager: testMfaManager,
-        client: {},
-      });
+      mockMfaManagerInstance.findActiveMfaAttempt.mockResolvedValue(null);
 
       // Mock successful new transaction
       const buildNewTransactionSpy = jest.spyOn(builder as any, "buildNewTransaction");
@@ -358,8 +336,8 @@ describe("BitcoinTransactionBuilder", () => {
 
       // Verify
       expect(result).toBe("test-txid");
-      expect(testMfaManager.findActiveMfaAttempt).toHaveBeenCalledWith(123n);
-      expect(buildNewTransactionSpy).toHaveBeenCalledWith(expect.any(Object), expect.any(Object));
+      expect(mockMfaManagerInstance.findActiveMfaAttempt).toHaveBeenCalledWith(123n);
+      expect(buildNewTransactionSpy).toHaveBeenCalledWith(params, expect.any(Object));
     });
 
     it("should resume MFA flow when active MFA found", async () => {
@@ -384,22 +362,7 @@ describe("BitcoinTransactionBuilder", () => {
         status: "pending" as any,
       };
 
-      // Create a specific mock MFA manager for this test
-      const testMfaManager = {
-        findActiveMfaAttempt: jest.fn().mockResolvedValue(activeMfa),
-        updateMfaStatus: jest.fn(),
-        waitForMfaApproval: jest.fn(),
-        completeSignatureWithReceipt: jest.fn(),
-        signPsbtWithMfa: jest.fn().mockResolvedValue("signed-tx-hex"),
-      };
-
-      // Override the mock for this test
-      const transactionModule = require("../../cubist/transaction");
-      transactionModule.initializeCubeSignerWithMfa.mockResolvedValueOnce({
-        signingKey: mockSigningKey,
-        mfaManager: testMfaManager,
-        client: {},
-      });
+      mockMfaManagerInstance.findActiveMfaAttempt.mockResolvedValue(activeMfa);
 
       // Mock successful MFA resume
       const resumeMfaFlowSpy = jest.spyOn(builder as any, "resumeMfaFlow");
@@ -410,8 +373,8 @@ describe("BitcoinTransactionBuilder", () => {
 
       // Verify
       expect(result).toBe("test-txid");
-      expect(testMfaManager.findActiveMfaAttempt).toHaveBeenCalledWith(123n);
-      expect(resumeMfaFlowSpy).toHaveBeenCalledWith(activeMfa, expect.any(Object), expect.any(Object), params);
+      expect(mockMfaManagerInstance.findActiveMfaAttempt).toHaveBeenCalledWith(123n);
+      expect(resumeMfaFlowSpy).toHaveBeenCalledWith(activeMfa, mockMfaManagerInstance, expect.any(Object), params);
     });
   });
 });

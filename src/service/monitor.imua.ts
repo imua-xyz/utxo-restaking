@@ -112,10 +112,19 @@ class MonitorImuaSrv {
         }
         // ethers.JsonRpcProvider does not require explicit closing
       };
-      // 4. Execute all cleanup tasks in sequence
+      // 4. Close database connection pool gracefully
+      const closeDatabasePool = async () => {
+        try {
+          await DBHelper.close();
+        } catch (error) {
+          this.logger.error("Error closing database pool:", error);
+        }
+      };
+      // 5. Execute all cleanup tasks in sequence
       Promise.resolve()
         .then(closeImuaProvider)
         .then(removeContractListeners)
+        .then(closeDatabasePool) // Added: graceful database shutdown
         .then(async () => {
           this.logger.info("MonitorImuaSrv stopped gracefully");
         })
@@ -125,10 +134,10 @@ class MonitorImuaSrv {
           throw error;
         })
         .finally(() => {
-          // Add a small delay to ensure logs are written, and connections are closed
+          // Wait for logs flush before exit
           setTimeout(() => {
             process.exit(0);
-          }, 1000);
+          }, 6000);
         });
     } catch (error) {
       this.logger.error("Critical error during shutdown:", error);
@@ -1040,13 +1049,17 @@ class MonitorImuaSrv {
 }
 
 // Start the monitoring service
-const monitorService = new MonitorImuaSrv(300, 60000, 10000);
-monitorService.start().catch((error) => {
-  const logger = createLogger({
-    serviceName: "imuasrv",
-    logDir: "logs/imuasrv",
-    level: "error",
+// Only start the service when this file is executed directly (e.g. via ts-node),
+// so importing the module in tests does not spawn background loops/timers.
+if (require.main === module) {
+  const monitorService = new MonitorImuaSrv(300, 60000, 10000);
+  monitorService.start().catch((error) => {
+    const logger = createLogger({
+      serviceName: "imuasrv",
+      logDir: "logs/imuasrv",
+      level: "error",
+    });
+    logger.error("Fatal error in Imua Monitor Service:", { error });
+    process.exit(1);
   });
-  logger.error("Fatal error in Imua Monitor Service:", { error });
-  process.exit(1);
-});
+}

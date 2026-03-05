@@ -18,6 +18,9 @@ interface LoggerOptions {
   level?: string;
 }
 
+/** Module-level flag to prevent registering duplicate unhandledRejection listeners */
+let rejectionHandlerRegistered = false;
+
 /**
  * Helper function to safely stringify objects containing BigInt values
  * @param {any} obj - Object that may contain BigInt values
@@ -40,8 +43,10 @@ function createLogger({
   logDir = process.env.LOG_DIR || "logs",
   level = "info",
 }: LoggerOptions): winston.Logger {
+  const isTestEnv = process.env.NODE_ENV === "test";
+
   // Ensure log directory exists
-  if (!fs.existsSync(logDir)) {
+  if (!isTestEnv && !fs.existsSync(logDir)) {
     fs.mkdirSync(logDir, { recursive: true });
   }
 
@@ -70,35 +75,47 @@ function createLogger({
     level: level,
     levels: winston.config.npm.levels,
     defaultMeta: { service: serviceName }, // internal use only, not output
-    transports: [
-      // File transport with daily rotation
-      new winston.transports.DailyRotateFile({
-        dirname: logDir,
-        filename: `${serviceName}-%DATE%.log`,
-        datePattern: "YYYYMMDD",
-        maxSize: "20m",
-        maxFiles: "14d",
-        format: compactFormat,
-      }),
+    transports: isTestEnv
+      ? [
+          new winston.transports.Console({
+            format: compactFormat,
+            silent: true,
+          }),
+        ]
+      : [
+          // File transport with daily rotation
+          new winston.transports.DailyRotateFile({
+            dirname: logDir,
+            filename: `${serviceName}-%DATE%.log`,
+            datePattern: "YYYYMMDD",
+            maxSize: "20m",
+            maxFiles: "14d",
+            format: compactFormat,
+          }),
 
-      // Console transport for development
-      new winston.transports.Console({
-        format: compactFormat,
-      }),
-    ],
+          // Console transport for development
+          new winston.transports.Console({
+            format: compactFormat,
+          }),
+        ],
   });
 
   // Handle uncaught exceptions
-  logger.exceptions.handle(
-    new winston.transports.File({
-      filename: path.join(logDir, `${serviceName}-exceptions.log`),
-      format: compactFormat,
-    }),
-  );
-  // Handle unhandled promise rejections
-  process.on("unhandledRejection", (reason) => {
-    logger.error("Unhandled Rejection at Promise", reason);
-  });
+  if (!isTestEnv) {
+    logger.exceptions.handle(
+      new winston.transports.File({
+        filename: path.join(logDir, `${serviceName}-exceptions.log`),
+        format: compactFormat,
+      }),
+    );
+    // Handle unhandled promise rejections (register only once across all logger instances)
+    if (!rejectionHandlerRegistered) {
+      process.on("unhandledRejection", (reason) => {
+        logger.error("Unhandled Rejection at Promise", reason);
+      });
+      rejectionHandlerRegistered = true;
+    }
+  }
 
   return logger;
 }
