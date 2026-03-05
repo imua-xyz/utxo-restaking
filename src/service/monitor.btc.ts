@@ -21,7 +21,7 @@ interface OpReturnData {
  * This class handles the monitoring of incoming Bitcoin transactions for a specific address,
  * processes them, and stores relevant cross-chain transaction information.
  */
-class MonitorBtcSrv {
+export class MonitorBtcSrv {
   private timer: NodeJS.Timeout | null = null;
   private isMonitoringActive = true;
   private processedTxs: Set<string> = new Set<string>();
